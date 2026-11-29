@@ -1054,13 +1054,16 @@ the lines from [GPU acceleration](#gpu-acceleration).
   `.env` instead of an overlay on the base file; the image
   name, `SNAPPIER_VERSION`, one mount for the whole data folder instead of
   per-folder mounts, the GPU lines, port `8000` on your network and
-  `PUBLIC_BASE_URL`; the unused `SNAPPIER_SERVER_VERSION` build argument is
-  removed.
+  `PUBLIC_BASE_URL`; the two outage settings (`LIVE_RESTART_WAIT_MAX`,
+  `LIVE_RECONNECT_DELAY_MAX`); the notification, Pushover, health watcher
+  and `ALLOW_HTTP_HOSTS` settings and the unused `SNAPPIER_SERVER_VERSION`
+  build argument are removed.
 - **Workflows** (new): the monthly and manual multi-arch build, and a weekly
   keepalive commit so the schedule stays enabled.
 
-Changed lines in his files are marked `[mackid1993]`. Everything else is
-byte-for-byte RyDizz214's.
+Changed and added lines in his files are marked `[mackid1993]`. Apart from
+those, and the notification parts taken out of `entrypoint.sh` and the
+Dockerfile, what remains of his files is as he wrote it.
 
 ## License
 
