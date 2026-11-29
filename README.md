@@ -35,6 +35,8 @@ This image runs Snappier Server in Docker on Intel/AMD (`amd64`) and ARM
   a recording (a router restart, a provider hiccup), the recording waits and
   carries on in the same file when the channel is back, until the show ends.
   See [Recordings and outages](#recordings-and-outages).
+- **Recordings carry on after a restart.** A recording that was running when
+  the container stopped picks up again by itself and stays one recording.
 - **Commercial scans are finished after a restart.** A Comskip scan that a
   container stop cut short is run again at the next start.
 - **A redistributable FFmpeg** (no non-free components) and a smaller image.
@@ -231,8 +233,7 @@ SNAPPIER_DOMAIN=snappier.local
 # stores it in data/config.json. Find it in the Dashboard Settings or in
 # config.json after the container starts.
 #
-# Only set this if you want to PIN a specific token across rebuilds (e.g. so
-# the bundled helper scripts keep working without re-reading config.json).
+# Only set this if you want to PIN a specific token across rebuilds.
 # Setting it here will overwrite whatever Snappier generates.
 SNAPPIER_API_TOKEN=
 
@@ -250,6 +251,8 @@ EPG_INTERVAL_HOURS=6
 EPG_URLS_JSON=
 
 # ---------- Recording / download ----------
+# [mackid1993] Converts finished recordings from .ts to .mkv. Also switch on
+# "Enable Remux" in the dashboard (Settings > Downloads).
 ENABLE_REMUX=1
 DOWNLOAD_SPEED_LIMIT_MBS=0
 USE_CURL_TO_DOWNLOAD=false
@@ -315,7 +318,7 @@ The settings most people change:
 | `DATA_DIR` | `./data` | Where settings, the guide, logs and recordings are kept. See [Your files](#your-files). |
 | `ENABLE_COMSKIP` | `false` | `true` marks commercial breaks in finished recordings. See [Commercial detection](#commercial-detection). |
 | `GPU_DEVICE` / `DOCKER_RUNTIME` | empty | GPU acceleration. See [GPU acceleration](#gpu-acceleration). |
-| `ENABLE_REMUX` | `1` | `1` saves finished recordings as `.mkv`; `0` keeps `.ts`. |
+| `ENABLE_REMUX` | `1` | Saves finished recordings as `.mkv` instead of `.ts`. Also switch on **Enable Remux** in the dashboard (Settings > Downloads). |
 | `EPG_URLS_JSON` | empty | Extra TV guide sources as JSON (example in `.env`). Most people add guides in the dashboard instead. |
 
 After changing `.env`, apply it with `docker compose up -d`.
@@ -600,8 +603,7 @@ SNAPPIER_DOMAIN=snappier.local
 # stores it in data/config.json. Find it in the Dashboard Settings or in
 # config.json after the container starts.
 #
-# Only set this if you want to PIN a specific token across rebuilds (e.g. so
-# the bundled helper scripts keep working without re-reading config.json).
+# Only set this if you want to PIN a specific token across rebuilds.
 # Setting it here will overwrite whatever Snappier generates.
 SNAPPIER_API_TOKEN=
 
@@ -619,6 +621,8 @@ EPG_INTERVAL_HOURS=6
 EPG_URLS_JSON=
 
 # ---------- Recording / download ----------
+# [mackid1993] Converts finished recordings from .ts to .mkv. Also switch on
+# "Enable Remux" in the dashboard (Settings > Downloads).
 ENABLE_REMUX=1
 DOWNLOAD_SPEED_LIMIT_MBS=0
 USE_CURL_TO_DOWNLOAD=false
@@ -824,9 +828,12 @@ In this image a recording of a live channel keeps going:
 The recording is one file with a jump where the outage was: nothing can be
 recorded while the channel is away. It converts to `.mkv` as usual.
 
-This covers the channel going away while the container keeps running. If the
-container itself is stopped, the recording ends; Snappier Server does not take
-a recording up again after a restart.
+**When the container itself restarts** in the middle of a recording (an
+update, a backup, a reboot), the recording carries on too. The server is back
+within about ten seconds, the recording begins again about 25 seconds after
+that, and it continues in the same file, so there is still one recording in
+your list. While it runs, the dashboard shows it from the time it picked up
+again. `logs/resume_guard.log` in the data folder says when this happened.
 
 Two settings in `.env` tune it. Most people should leave both alone.
 
@@ -1047,6 +1054,9 @@ the lines from [GPU acceleration](#gpu-acceleration).
   is present, with a CPU retry.
 - **`scripts/comskip_resume.sh`** (new): runs again the commercial scans a
   container stop cut short.
+- **`scripts/resume_guard.py`** (new), with `entrypoint.sh` and
+  `ffmpeg-wrapper.sh`: a recording that was running when the container stopped
+  carries on after the restart, in the same file.
 - **`docker-compose.yml`, `docker-compose.vpn.yml`, `example.env`,
   `example.vpn.env`:** the VPN setup is a complete compose file with its own
   `.env` instead of an overlay on the base file; the image
