@@ -73,15 +73,36 @@ if [[ ! -f "${CONFIG_FILE}" ]]; then
   echo '{}' > "${CONFIG_FILE}"
 fi
 if [[ -n "${SNAPPIER_API_TOKEN}" ]]; then
+  # A config.json that cannot be read as JSON is left exactly as it is: writing a fresh file with only the
+  # token in its place would throw away every provider, playlist login and paired device in it. The new
+  # file is written beside the old one and moved over it, so a stop in the middle cannot leave half a file.
   SNAPPIER_API_TOKEN="${SNAPPIER_API_TOKEN}" python3 -c "
-import json, os, sys
-cfg = {}
+import json, os, shutil, sys
+path = sys.argv[1]
+token = os.environ['SNAPPIER_API_TOKEN']
 try:
-    with open(sys.argv[1]) as f: cfg = json.load(f)
-except: pass
-cfg['api_token'] = os.environ['SNAPPIER_API_TOKEN']
-with open(sys.argv[1],'w') as f: json.dump(cfg, f, indent=2)
-" "${CONFIG_FILE}" 2>/dev/null && log "API token written to config.json" || log "WARN: failed to write API token"
+    with open(path) as f: text = f.read()
+    cfg = json.loads(text) if text.strip() else {}
+except (OSError, ValueError):
+    sys.exit(3)
+if not isinstance(cfg, dict):
+    sys.exit(3)
+if cfg.get('api_token') == token:
+    sys.exit(0)
+cfg['api_token'] = token
+tmp = path + '.tmp'
+with open(tmp, 'w') as f:
+    json.dump(cfg, f, indent=2)
+    f.flush()
+    os.fsync(f.fileno())
+shutil.copymode(path, tmp)
+os.replace(tmp, path)
+" "${CONFIG_FILE}" 2>/dev/null
+  case $? in
+    0) log "API token is in config.json" ;;
+    3) log "WARN: config.json is not valid JSON; it was left untouched and the API token was not written" ;;
+    *) log "WARN: failed to write API token" ;;
+  esac
 fi
 
 # -----------------------------
