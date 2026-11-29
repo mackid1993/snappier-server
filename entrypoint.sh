@@ -221,6 +221,26 @@ if [[ ! -x "${SNAPPIER_BIN}" ]]; then
   exit 1
 fi
 
+# [mackid1993] 3b) A recording that was running when the container stopped carries on after the restart.
+# A marker file is written before the server is launched and removed as soon as it answers. If the marker
+# is still there at the next start, that start did not finish, and resume_guard.py sets any recording
+# whose show is still on to begin again in a few seconds (ffmpeg-wrapper.sh carries on in its file).
+# When a start finishes normally the marker is gone and nothing here runs.
+START_MARKER="/root/SnappierServer/.start-in-progress"
+if [[ -e "${START_MARKER}" && -f /opt/scripts/resume_guard.py ]]; then
+  python3 /opt/scripts/resume_guard.py 2>&1 | tee -a /root/SnappierServer/logs/resume_guard.log || true
+fi
+: > "${START_MARKER}" || true
+(
+  for _ in $(seq 1 600); do
+    if timeout 2 bash -c "echo > /dev/tcp/127.0.0.1/${PORT}" 2>/dev/null; then
+      rm -f "${START_MARKER}"
+      exit 0
+    fi
+    sleep 1
+  done
+) &
+
 # 4) Build args & launch
 build_args
 

@@ -205,6 +205,70 @@ recording_end_epoch(){
   date -d "${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]} ${BASH_REMATCH[4]}:${BASH_REMATCH[5]}:${BASH_REMATCH[6]} ${BASH_REMATCH[7]}" +%s 2>/dev/null
 }
 
+# Prints the start of the show (seconds since 1970) for a file named ...--START--END--id.ts
+recording_start_epoch(){
+  local name; name="$(basename "$1")"
+  [[ "$name" =~ --([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})([0-9]{2})([+-][0-9]{4})--[0-9]{8}T[0-9]{6}[+-][0-9]{4}--[0-9a-fA-F-]{36}(\.part[0-9]+)?\.ts$ ]] || return 1
+  date -d "${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]} ${BASH_REMATCH[4]}:${BASH_REMATCH[5]}:${BASH_REMATCH[6]} ${BASH_REMATCH[7]}" +%s 2>/dev/null
+}
+
+# A recording that was running when the container stopped can be started again under the same id
+# (see scripts/resume_guard.py), which gives its file a new name. What was recorded before the stop is a
+# .ts in the same folder with that id in its name. It is given the new name, its metadata with it, and the
+# recording carries on at its end, so there is one recording and not two.
+# Sets LIVE_EARLIER_BEGAN (start of the earlier part, seconds since 1970) when it did that.
+# The dashboard shows a running job and its recording file as one item only when their start times agree.
+# Snappier gives the job the new start, so the metadata that came along gets it too (in the form it was
+# written in); left at the first start, the same recording is listed twice while it runs.
+restamp_meta_start(){
+  local meta="$1" out="$2" epoch was now_s
+  epoch="$(recording_start_epoch "$out")" || return 0
+  was="$(jq -r '.start_time // empty' "$meta" 2>/dev/null)" || return 0
+  case "$was" in
+    "")        return 0 ;;
+    *" +0000") now_s="$(date -u -d "@${epoch}" '+%Y-%m-%d %H:%M:%S +0000')" ;;
+    *Z)        now_s="$(date -u -d "@${epoch}" '+%Y-%m-%dT%H:%M:%S.000Z')" ;;
+    *)         now_s="$(date -d "@${epoch}" '+%Y-%m-%dT%H:%M:%S')" ;;
+  esac
+  if jq --arg s "$now_s" '.start_time=$s' "$meta" > "/tmp/.meta.$$" 2>/dev/null && [[ -s "/tmp/.meta.$$" ]]; then
+    cat "/tmp/.meta.$$" > "$meta"
+  fi
+  rm -f "/tmp/.meta.$$"
+  return 0
+}
+
+LIVE_EARLIER_BEGAN=""
+adopt_earlier_part(){
+  local out="$1" dir name id f earlier="" began meta mdir
+  dir="$(dirname "$out")"; name="$(basename "$out")"
+  [[ "$name" =~ --([0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12})\.ts$ ]] || return 0
+  id="${BASH_REMATCH[1]}"
+  [[ -e "$out" ]] && return 0
+  for f in "$dir"/*"--${id}".ts; do
+    [[ -f "$f" && "$f" != "$out" ]] || continue
+    earlier="$f"; break
+  done
+  [[ -n "$earlier" ]] || return 0
+  began="$(recording_start_epoch "$earlier")" || return 0
+  mv -- "$earlier" "$out" || return 0
+  LIVE_EARLIER_BEGAN="$began"
+  log "Live recording: carrying on in what was recorded before the stop ($(basename "$earlier"), $(stat -c %s "$out" 2>/dev/null) bytes)"
+  # Its metadata follows it to the new name, in whichever folder Snappier keeps it. A recording that
+  # was not interrupted never gets here, so its metadata is never touched.
+  for mdir in "$dir/metaData" "$(dirname "$dir")/PVR/metaData"; do
+    for meta in "$mdir"/*"${id}"*.meta.json; do
+      [[ -f "$meta" && "$meta" != "$mdir/${name}.meta.json" ]] || continue
+      if [[ -e "$mdir/${name}.meta.json" ]]; then
+        rm -f -- "$meta"
+      else
+        mv -- "$meta" "$mdir/${name}.meta.json"
+        restamp_meta_start "$mdir/${name}.meta.json" "$out"
+      fi
+    done
+  done
+  return 0
+}
+
 LIVE_CHILD=""
 live_stopped(){
   if [[ -n "${LIVE_CHILD}" ]]; then
@@ -222,7 +286,13 @@ run_live_until_show_ends(){
   began=$(date +%s)
   trap live_stopped TERM INT
 
-  "${FFMPEG_REAL}" "${NET_FLAGS[@]}" "${LIVE_FLAGS[@]}" "${ARGS[@]}" <&0 &
+  adopt_earlier_part "${out}"
+  if [[ -n "${LIVE_EARLIER_BEGAN}" ]]; then
+    began="${LIVE_EARLIER_BEGAN}"
+    "${FFMPEG_REAL}" "${NET_FLAGS[@]}" "${LIVE_FLAGS[@]}" "${head[@]}" -output_ts_offset "$(( $(date +%s) - began ))" -f mpegts pipe:1 <&0 >> "${out}" &
+  else
+    "${FFMPEG_REAL}" "${NET_FLAGS[@]}" "${LIVE_FLAGS[@]}" "${ARGS[@]}" <&0 &
+  fi
   LIVE_CHILD=$!; rc=0; wait "${LIVE_CHILD}" || rc=$?
 
   while :; do
