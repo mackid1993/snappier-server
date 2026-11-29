@@ -62,6 +62,10 @@ services:
       CATCHUP_EXTENSION_ENABLED: "${CATCHUP_EXTENSION_ENABLED:-1}"
       CATCHUP_BUFFER_MINUTES: "${CATCHUP_BUFFER_MINUTES:-5}"
 
+      # [mackid1993] Recordings ride out an outage (see the README)
+      LIVE_RESTART_WAIT_MAX: "${LIVE_RESTART_WAIT_MAX:-30}"
+      LIVE_RECONNECT_DELAY_MAX: "${LIVE_RECONNECT_DELAY_MAX:-30}"
+
       # Commercial detection on finished recordings (writes .edl sidecars).
       # The image builds its own comskip; these point Snappier at it.
       ENABLE_COMSKIP: "${ENABLE_COMSKIP:-false}"

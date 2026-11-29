@@ -31,6 +31,10 @@ This image runs Snappier Server in Docker on Intel/AMD (`amd64`) and ARM
   catalog, metadata database, settings). Mounting `config.json` on its own
   makes Docker create a directory on a fresh install, and the server
   restart-loops.
+- **Recordings ride out an outage.** When a channel drops in the middle of
+  a recording (a router restart, a provider hiccup), the recording waits and
+  carries on in the same file when the channel is back, until the show ends.
+  See [Recordings and outages](#recordings-and-outages).
 - **A redistributable FFmpeg** (no non-free components) and a smaller image.
 - **Monthly rebuilds** on the 1st with a fresh Ubuntu base and current
   packages, so security fixes arrive on their own. Pull `latest` to get them.
@@ -124,6 +128,10 @@ services:
       # Catch-up extension
       CATCHUP_EXTENSION_ENABLED: "${CATCHUP_EXTENSION_ENABLED:-1}"
       CATCHUP_BUFFER_MINUTES: "${CATCHUP_BUFFER_MINUTES:-5}"
+
+      # [mackid1993] Recordings ride out an outage (see the README)
+      LIVE_RESTART_WAIT_MAX: "${LIVE_RESTART_WAIT_MAX:-30}"
+      LIVE_RECONNECT_DELAY_MAX: "${LIVE_RECONNECT_DELAY_MAX:-30}"
 
       # Commercial detection on finished recordings (writes .edl sidecars).
       # The image builds its own comskip; these point Snappier at it.
@@ -249,6 +257,14 @@ USE_CURL_TO_DOWNLOAD=false
 # the end of the show isn't clipped.
 CATCHUP_EXTENSION_ENABLED=1
 CATCHUP_BUFFER_MINUTES=5
+
+# ---------- Recordings and outages ----------
+# [mackid1993] A recording of a live channel keeps going when its channel
+# drops: it tries again after 1, 2, 4, 8 and 16 seconds, then every
+# LIVE_RESTART_WAIT_MAX seconds, until the show ends.
+# LIVE_RECONNECT_DELAY_MAX=0 turns this off.
+LIVE_RESTART_WAIT_MAX=30
+LIVE_RECONNECT_DELAY_MAX=30
 
 # ---------- Commercial detection (Comskip) ----------
 # Runs Comskip on finished recordings and writes a .edl sidecar marking
@@ -469,6 +485,10 @@ services:
       CATCHUP_EXTENSION_ENABLED: "${CATCHUP_EXTENSION_ENABLED:-1}"
       CATCHUP_BUFFER_MINUTES: "${CATCHUP_BUFFER_MINUTES:-5}"
 
+      # [mackid1993] Recordings ride out an outage (see the README)
+      LIVE_RESTART_WAIT_MAX: "${LIVE_RESTART_WAIT_MAX:-30}"
+      LIVE_RECONNECT_DELAY_MAX: "${LIVE_RECONNECT_DELAY_MAX:-30}"
+
       # Commercial detection on finished recordings (writes .edl sidecars).
       # The image builds its own comskip; these point Snappier at it.
       ENABLE_COMSKIP: "${ENABLE_COMSKIP:-false}"
@@ -598,6 +618,14 @@ USE_CURL_TO_DOWNLOAD=false
 # the end of the show isn't clipped.
 CATCHUP_EXTENSION_ENABLED=1
 CATCHUP_BUFFER_MINUTES=5
+
+# ---------- Recordings and outages ----------
+# [mackid1993] A recording of a live channel keeps going when its channel
+# drops: it tries again after 1, 2, 4, 8 and 16 seconds, then every
+# LIVE_RESTART_WAIT_MAX seconds, until the show ends.
+# LIVE_RECONNECT_DELAY_MAX=0 turns this off.
+LIVE_RESTART_WAIT_MAX=30
+LIVE_RECONNECT_DELAY_MAX=30
 
 # ---------- Commercial detection (Comskip) ----------
 # Runs Comskip on finished recordings and writes a .edl sidecar marking
@@ -753,6 +781,38 @@ a `.edl` file next to it marking the commercial breaks, which players use to
 skip them. It takes a few minutes per recording; use a GPU to take most of
 the load off the CPU. `COMSKIP_INI` points at its tuning file if you want to
 supply your own.
+
+---
+
+## Recordings and outages
+
+Snappier Server records a live channel with FFmpeg and tells it to give up
+after a few seconds without the channel. A recording that lost its channel
+for a minute used to end there, and the rest of the show was not recorded.
+
+In this image a recording of a live channel keeps going:
+
+- A drop of up to about 50 seconds is ridden out inside the same FFmpeg run.
+- For anything longer, FFmpeg is started again and what it records is added
+  to the end of the same file. It tries after 1, 2, 4, 8 and 16 seconds and
+  then every 30 seconds, until the show's end time (taken from the
+  recording's file name). Snappier ends the recording at that time, as always.
+
+The recording is one file with a jump where the outage was: nothing can be
+recorded while the channel is away. It converts to `.mkv` as usual.
+
+This covers the channel going away while the container keeps running. If the
+container itself is stopped, the recording ends; Snappier Server does not take
+a recording up again after a restart.
+
+Two optional variables tune it; neither needs setting:
+
+| Variable | Default | What it does |
+|---|---|---|
+| `LIVE_RESTART_WAIT_MAX` | `30` | Longest wait, in seconds, between tries once FFmpeg has been started again. |
+| `LIVE_RECONNECT_DELAY_MAX` | `30` | FFmpeg's own give-up point for the first tries. `0` turns all of this off and leaves recordings as Snappier starts them. |
+
+Catch-up, film and series downloads are not changed.
 
 ---
 
@@ -944,6 +1004,9 @@ the lines from [GPU acceleration](#gpu-acceleration).
   token is written through a temporary file.
 - **`ffmpeg-wrapper.sh`:** uses FFmpeg's built-in AAC encoder where
   `libfdk_aac` is requested, at the same bitrate and channel count.
+- **`ffmpeg-wrapper.sh`:** a recording of a live channel keeps going when its
+  channel drops, until the show ends
+  ([Recordings and outages](#recordings-and-outages)).
 - **`scripts/comskip-wrapper.sh`:** decodes on an Intel or NVIDIA GPU when one
   is present, with a CPU retry.
 - **`docker-compose.yml`, `docker-compose.vpn.yml`, `example.env`,

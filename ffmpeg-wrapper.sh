@@ -147,6 +147,100 @@ ensure_transcode_safety_flags(){
   ARGS=("${new_args[@]}")
 }
 
+# -------- [mackid1993/snappier-server] Live recordings keep trying --------
+# Snappier starts a live recording with -reconnect_delay_max 5. FFmpeg doubles its wait after every failed
+# try and gives up once the wait would pass that number, so a recording survived about seven seconds of its
+# channel being unreachable (three or four tries) and then ended for good, with exit code 0. A router
+# restart or a provider hiccup of a minute cost the rest of the show.
+# For a recording of a live channel that number is now LIVE_RECONNECT_DELAY_MAX (default 30): FFmpeg tries
+# at 0, 1, 3, 7 and 15 seconds, so a drop of up to about 50 seconds is ridden out inside the same FFmpeg
+# run, with no join in the file. FFmpeg cannot be told to keep a steady pace for longer (its wait only
+# doubles, and a higher number means waits of minutes), so anything longer is handled by the restart
+# further down. Catch-up, film and series downloads and dashboard playback are left alone: those have an
+# end, and at their end FFmpeg must give up quickly.
+LIVE_RECONNECT_DELAY_MAX="${LIVE_RECONNECT_DELAY_MAX:-30}"
+LIVE_RESTART_WAIT_MAX="${LIVE_RESTART_WAIT_MAX:-30}"
+LIVE_FLAGS=()
+
+is_live_recording(){
+  local prev="" live_in=0 hls_out=0 arg
+  for arg in "$@"; do
+    if [[ "$prev" == "-i" ]] && is_http_like "$arg" && [[ "$arg" == */live/* ]]; then live_in=1; fi
+    if [[ "$prev" == "-f" && "$arg" == "hls" ]]; then hls_out=1; fi
+    prev="$arg"
+  done
+  [[ "$live_in" == "1" && "$hls_out" == "0" ]]
+}
+
+extend_live_reconnect(){
+  local new_args=() i=0 arg
+  while [[ $i -lt ${#ARGS[@]} ]]; do
+    arg="${ARGS[$i]}"
+    case "$arg" in
+      -reconnect_delay_max|-reconnect_delay_total_max|-reconnect_max_retries)
+        i=$((i+2)); continue ;;
+    esac
+    new_args+=("$arg")
+    i=$((i+1))
+  done
+  ARGS=("${new_args[@]}")
+  LIVE_FLAGS=( -reconnect_delay_max "${LIVE_RECONNECT_DELAY_MAX}" -reconnect_delay_total_max 4294 -reconnect_max_retries 1000000 )
+}
+
+# -------- [mackid1993/snappier-server] A live recording runs until its show ends --------
+# FFmpeg's own retrying lasts under a minute (see above), and FFmpeg also ends on its own when the
+# stream it is reading breaks in a way it cannot read past. A recording's file name carries the time
+# its show ends:  Channel--Show--START--END--id.ts . So when FFmpeg ends before that time, it is started
+# again, after a wait that doubles from 1 s to LIVE_RESTART_WAIT_MAX (default 30), and what it records is added to
+# the end of the same file. That repeats until the end time. The added part's clock starts at the time
+# that has passed since the recording began, so time in the file only moves forward: the file has a jump
+# the length of the outage and nothing in it is repeated or out of order.
+# Snappier ends a recording by signalling this wrapper; the signal is passed to FFmpeg and the wrapper
+# then ends the same way it always did.
+
+# Prints the end of the show as seconds since 1970 for an output file named ...--START--END--id.ts
+recording_end_epoch(){
+  local name; name="$(basename "$1")"
+  [[ "$name" =~ --[0-9]{8}T[0-9]{6}[+-][0-9]{4}--([0-9]{4})([0-9]{2})([0-9]{2})T([0-9]{2})([0-9]{2})([0-9]{2})([+-][0-9]{4})--[0-9a-fA-F-]{36}\.ts$ ]] || return 1
+  date -d "${BASH_REMATCH[1]}-${BASH_REMATCH[2]}-${BASH_REMATCH[3]} ${BASH_REMATCH[4]}:${BASH_REMATCH[5]}:${BASH_REMATCH[6]} ${BASH_REMATCH[7]}" +%s 2>/dev/null
+}
+
+LIVE_CHILD=""
+live_stopped(){
+  if [[ -n "${LIVE_CHILD}" ]]; then
+    kill -TERM "${LIVE_CHILD}" 2>/dev/null || true
+    wait "${LIVE_CHILD}" 2>/dev/null || true
+  fi
+  trap - TERM INT
+  kill -TERM $$
+}
+
+# $1 = end of the show (seconds since 1970). Uses ARGS, NET_FLAGS and LIVE_FLAGS.
+run_live_until_show_ends(){
+  local end="$1" out="${ARGS[-1]}" began wait_s=1 rc=0 run_start left
+  local -a head=("${ARGS[@]:0:${#ARGS[@]}-1}")
+  began=$(date +%s)
+  trap live_stopped TERM INT
+
+  "${FFMPEG_REAL}" "${NET_FLAGS[@]}" "${LIVE_FLAGS[@]}" "${ARGS[@]}" <&0 &
+  LIVE_CHILD=$!; rc=0; wait "${LIVE_CHILD}" || rc=$?
+
+  while :; do
+    left=$(( end - $(date +%s) ))
+    if (( left <= 10 )); then break; fi
+    log "Live recording: FFmpeg ended (exit ${rc}) with ${left}s of the show left; starting again in ${wait_s}s"
+    sleep "${wait_s}" & LIVE_CHILD=$!; wait "${LIVE_CHILD}" || true
+    wait_s=$(( wait_s * 2 > LIVE_RESTART_WAIT_MAX ? LIVE_RESTART_WAIT_MAX : wait_s * 2 ))
+    run_start=$(date +%s)
+    "${FFMPEG_REAL}" "${NET_FLAGS[@]}" "${LIVE_FLAGS[@]}" "${head[@]}" -output_ts_offset "$(( run_start - began ))" -f mpegts pipe:1 <&0 >> "${out}" &
+    LIVE_CHILD=$!; rc=0; wait "${LIVE_CHILD}" || rc=$?
+    # It ran for a while, so the channel was back: the next wait starts small again.
+    if (( $(date +%s) - run_start > 60 )); then wait_s=1; fi
+  done
+  trap - TERM INT
+  return "${rc}"
+}
+
 # -------- Catch-up detection --------
 is_catchup_download(){
   # Detect catch-up/timeshift downloads by checking for /timeshift/ in input URL
@@ -466,11 +560,21 @@ main(){
     log "Adding -readrate 0 for full-speed catch-up download"
   fi
 
+  # [mackid1993/snappier-server] A recording of a live channel keeps trying when its channel drops
+  if [[ "${IS_CATCHUP}" == "0" && "${LIVE_RECONNECT_DELAY_MAX}" != "0" ]] && is_live_recording "${ARGS[@]}"; then
+    extend_live_reconnect
+  fi
+
   # Run ffmpeg as child process (not exec) so wrapper stays alive
   # This allows Snappier to detect successful process spawn and log callbacks
   if [[ "${SAW_NET_INPUT}" == "1" ]]; then
-    log "Executing: ${FFMPEG_REAL} ${READRATE_FLAGS[*]} ${NET_FLAGS[*]} ${ARGS[*]}"
-    "${FFMPEG_REAL}" "${READRATE_FLAGS[@]}" "${NET_FLAGS[@]}" "${ARGS[@]}"
+    log "Executing: ${FFMPEG_REAL} ${READRATE_FLAGS[*]} ${NET_FLAGS[*]} ${LIVE_FLAGS[*]} ${ARGS[*]}"
+    if [[ ${#LIVE_FLAGS[@]} -gt 0 ]] && SHOW_END="$(recording_end_epoch "${ARGS[-1]}")"; then
+      log "Live recording: it is kept going until its show ends ($(date -d "@${SHOW_END}" +%H:%M:%S))"
+      run_live_until_show_ends "${SHOW_END}"
+      exit $?
+    fi
+    "${FFMPEG_REAL}" "${READRATE_FLAGS[@]}" "${NET_FLAGS[@]}" "${LIVE_FLAGS[@]}" "${ARGS[@]}"
     exit $?
   else
     # Pure file/local remux path: no extra flags at all
