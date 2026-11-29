@@ -35,8 +35,6 @@ This image runs Snappier Server in Docker on Intel/AMD (`amd64`) and ARM
   a recording (a router restart, a provider hiccup), the recording waits and
   carries on in the same file when the channel is back, until the show ends.
   See [Recordings and outages](#recordings-and-outages).
-- **Recordings carry on after a restart.** A recording that was running when
-  the container stopped picks up again by itself and stays one recording.
 - **Commercial scans are finished after a restart.** A Comskip scan that a
   container stop cut short is run again at the next start.
 - **A redistributable FFmpeg** (no non-free components) and a smaller image.
@@ -828,12 +826,9 @@ In this image a recording of a live channel keeps going:
 The recording is one file with a jump where the outage was: nothing can be
 recorded while the channel is away. It converts to `.mkv` as usual.
 
-**When the container itself restarts** in the middle of a recording (an
-update, a backup, a reboot), the recording carries on too. The server is back
-within about ten seconds, the recording begins again about 25 seconds after
-that, and it continues in the same file, so there is still one recording in
-your list. While it runs, the dashboard shows it from the time it picked up
-again. `logs/resume_guard.log` in the data folder says when this happened.
+This covers the channel going away while the container keeps running. A
+restart of the container itself in the middle of a recording is handled by
+Snappier Server, which takes the recording up again when it is back.
 
 Two settings in `.env` tune it. Most people should leave both alone.
 
@@ -1054,9 +1049,6 @@ the lines from [GPU acceleration](#gpu-acceleration).
   is present, with a CPU retry.
 - **`scripts/comskip_resume.sh`** (new): runs again the commercial scans a
   container stop cut short.
-- **`scripts/resume_guard.py`** (new), with `entrypoint.sh` and
-  `ffmpeg-wrapper.sh`: a recording that was running when the container stopped
-  carries on after the restart, in the same file.
 - **`docker-compose.yml`, `docker-compose.vpn.yml`, `example.env`,
   `example.vpn.env`:** the VPN setup is a complete compose file with its own
   `.env` instead of an overlay on the base file; the image
