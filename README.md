@@ -35,8 +35,9 @@ This image runs Snappier Server in Docker on Intel/AMD (`amd64`) and ARM
 - **Monthly rebuilds** on the 1st with a fresh Ubuntu base and current
   packages, so security fixes arrive on their own. Pull `latest` to get them.
 
-Everything else (the notification webhook, health watcher, metadata fixer,
-FFmpeg wrapper, Comskip, every variable) works as in the original image.
+The metadata fixer, FFmpeg wrapper and Comskip work as in the original image.
+The original's push notifications are not included; see
+[what changed](#what-changed-from-the-original-file-by-file).
 
 ---
 
@@ -92,7 +93,6 @@ services:
     ports:
       # [mackid1993] On your network, so the Snappier IPTV app can reach it
       - "${HOST_PORT:-8000}:8000"
-      - "127.0.0.1:${NOTIFICATION_HTTP_PORT:-9080}:${NOTIFICATION_HTTP_PORT:-9080}"
 
     env_file:
       - .env
@@ -120,7 +120,6 @@ services:
       ENABLE_REMUX: "${ENABLE_REMUX:-0}"
       USE_CURL_TO_DOWNLOAD: "${USE_CURL_TO_DOWNLOAD:-false}"
       DOWNLOAD_SPEED_LIMIT_MBS: "${DOWNLOAD_SPEED_LIMIT_MBS:-0}"
-      RECORDING_NOTIFY_URL: "http://127.0.0.1:9080/notify"
 
       # Catch-up extension
       CATCHUP_EXTENSION_ENABLED: "${CATCHUP_EXTENSION_ENABLED:-1}"
@@ -135,37 +134,6 @@ services:
       # Node.js heap (for large EPG merges)
       PKG_NODE_OPTIONS: "--max-old-space-size=16384"
       NODE_OPTIONS: "--max-old-space-size=16384"
-
-      # Notification webhook
-      NOTIFICATION_HTTP_PORT: "${NOTIFICATION_HTTP_PORT:-9080}"
-      NOTIFICATION_SSE_PATH: "${NOTIFICATION_SSE_PATH:-/events}"
-
-      # Pushover
-      PUSHOVER_USER_KEY: "${PUSHOVER_USER_KEY:-}"
-      PUSHOVER_APP_TOKEN: "${PUSHOVER_APP_TOKEN:-}"
-
-      # TMDB enrichment
-      TMDB_ENABLED: "${TMDB_ENABLED:-1}"
-      TMDB_API_KEY: "${TMDB_API_KEY:-}"
-      TMDB_CACHE_MAX_SIZE: "${TMDB_CACHE_MAX_SIZE:-500}"
-      TMDB_TIMEOUT: "${TMDB_TIMEOUT:-3}"
-
-      # Health watcher
-      HEALTH_INTERVAL_SEC: "${HEALTH_INTERVAL_SEC:-30}"
-      HEALTH_FAIL_THRESHOLD: "${HEALTH_FAIL_THRESHOLD:-3}"
-      HEALTH_WARN_COOLDOWN_SEC: "${HEALTH_WARN_COOLDOWN_SEC:-300}"
-      HEALTH_HTTP_TIMEOUT: "${HEALTH_HTTP_TIMEOUT:-5}"
-      HEALTH_EXPECT_MIN: "${HEALTH_EXPECT_MIN:-200}"
-      HEALTH_EXPECT_MAX: "${HEALTH_EXPECT_MAX:-399}"
-      HEALTH_WARN_ON_RECOVERY: "${HEALTH_WARN_ON_RECOVERY:-0}"
-      HEALTH_NOTIFY_URL: "${HEALTH_NOTIFY_URL:-http://127.0.0.1:9080/notify}"
-      HEALTH_ENDPOINT: "${HEALTH_ENDPOINT:-/serverStats}"
-      SNAPPY_API_BASE: "${SNAPPY_API_BASE:-https://127.0.0.1:8000}"
-      SNAPPY_API_TIMEOUT: "${SNAPPY_API_TIMEOUT:-5}"
-
-      # Notification display
-      NOTIFY_TITLE_PREFIX: "${NOTIFY_TITLE_PREFIX:-Snappier}"
-      NOTIFY_DESC_LIMIT: "${NOTIFY_DESC_LIMIT:-900}"
 
       # FFmpeg wrapper log
       FFMPEG_WRAPPER_LOG: "/root/SnappierServer/logs/ffmpeg_wrapper.log"
@@ -242,7 +210,6 @@ USE_HOST_FFMPEG=false
 # (the container always listens on 8000).
 HOST_PORT=8000
 
-
 # IANA timezone. See: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones
 # Leave as UTC if unsure.
 TZ=UTC
@@ -273,9 +240,6 @@ EPG_INTERVAL_HOURS=6
 # EPG_URLS_JSON=[{"url":"https://example.com/xmltv.php?username=U&password=P","name":"Provider1","priority":1,"enabled":true,"tvGuide":true}]
 EPG_URLS_JSON=
 
-# Hosts allowed to talk plain HTTP (never upgraded to HTTPS). Comma-separated.
-ALLOW_HTTP_HOSTS=localhost,127.0.0.1,snappier-server
-
 # ---------- Recording / download ----------
 ENABLE_REMUX=1
 DOWNLOAD_SPEED_LIMIT_MBS=0
@@ -301,37 +265,6 @@ COMSKIP_INI=/usr/local/etc/comskip.ini
 # Non-H.264 sources keep Snappier's transcode args unchanged. Disable (0) if you
 # hit playback issues.
 HLS_OPTIMIZE_ENABLED=1
-
-# ---------- Notifications (webhook) ----------
-# Port the FastAPI webhook listens on inside the container. 0 = disable.
-NOTIFICATION_HTTP_PORT=9080
-NOTIFICATION_SSE_PATH=/events
-NOTIFY_TITLE_PREFIX=Snappier
-NOTIFY_DESC_LIMIT=900
-
-# ---------- Pushover (optional) ----------
-# Leave blank to disable.
-PUSHOVER_USER_KEY=
-PUSHOVER_APP_TOKEN=
-
-# ---------- TMDB metadata enrichment (optional) ----------
-# Free API key: https://www.themoviedb.org/settings/api
-TMDB_ENABLED=1
-TMDB_API_KEY=
-TMDB_CACHE_MAX_SIZE=500
-TMDB_TIMEOUT=5
-
-# ---------- Health watcher ----------
-HEALTH_INTERVAL_SEC=30
-HEALTH_FAIL_THRESHOLD=3
-HEALTH_WARN_COOLDOWN_SEC=300
-HEALTH_HTTP_TIMEOUT=5
-HEALTH_EXPECT_MIN=200
-HEALTH_EXPECT_MAX=399
-HEALTH_WARN_ON_RECOVERY=0
-HEALTH_ENDPOINT=/serverStats
-SNAPPY_API_BASE=https://127.0.0.1:8000
-SNAPPY_API_TIMEOUT=5
 ```
 
 </details>
@@ -358,7 +291,6 @@ The settings most people change:
 | `GPU_DEVICE` / `DOCKER_RUNTIME` | empty | GPU acceleration. See [GPU acceleration](#gpu-acceleration). |
 | `ENABLE_REMUX` | `1` | `1` saves finished recordings as `.mkv`; `0` keeps `.ts`. |
 | `EPG_URLS_JSON` | empty | Extra TV guide sources as JSON (example in `.env`). Most people add guides in the dashboard instead. |
-| `PUSHOVER_USER_KEY` / `PUSHOVER_APP_TOKEN` | empty | Push notifications. See [Notifications](#notifications). |
 
 After changing `.env`, apply it with `docker compose up -d`.
 
@@ -466,7 +398,6 @@ services:
     ports:
       # [mackid1993] On your network, so the Snappier IPTV app can reach it
       - "${HOST_PORT:-8000}:8000"
-      - "127.0.0.1:${NOTIFICATION_HTTP_PORT:-9080}:${NOTIFICATION_HTTP_PORT:-9080}"
     env_file:
       - .env
     environment:
@@ -533,7 +464,6 @@ services:
       ENABLE_REMUX: "${ENABLE_REMUX:-0}"
       USE_CURL_TO_DOWNLOAD: "${USE_CURL_TO_DOWNLOAD:-false}"
       DOWNLOAD_SPEED_LIMIT_MBS: "${DOWNLOAD_SPEED_LIMIT_MBS:-0}"
-      RECORDING_NOTIFY_URL: "http://127.0.0.1:9080/notify"
 
       # Catch-up extension
       CATCHUP_EXTENSION_ENABLED: "${CATCHUP_EXTENSION_ENABLED:-1}"
@@ -548,37 +478,6 @@ services:
       # Node.js heap (for large EPG merges)
       PKG_NODE_OPTIONS: "--max-old-space-size=16384"
       NODE_OPTIONS: "--max-old-space-size=16384"
-
-      # Notification webhook
-      NOTIFICATION_HTTP_PORT: "${NOTIFICATION_HTTP_PORT:-9080}"
-      NOTIFICATION_SSE_PATH: "${NOTIFICATION_SSE_PATH:-/events}"
-
-      # Pushover
-      PUSHOVER_USER_KEY: "${PUSHOVER_USER_KEY:-}"
-      PUSHOVER_APP_TOKEN: "${PUSHOVER_APP_TOKEN:-}"
-
-      # TMDB enrichment
-      TMDB_ENABLED: "${TMDB_ENABLED:-1}"
-      TMDB_API_KEY: "${TMDB_API_KEY:-}"
-      TMDB_CACHE_MAX_SIZE: "${TMDB_CACHE_MAX_SIZE:-500}"
-      TMDB_TIMEOUT: "${TMDB_TIMEOUT:-3}"
-
-      # Health watcher
-      HEALTH_INTERVAL_SEC: "${HEALTH_INTERVAL_SEC:-30}"
-      HEALTH_FAIL_THRESHOLD: "${HEALTH_FAIL_THRESHOLD:-3}"
-      HEALTH_WARN_COOLDOWN_SEC: "${HEALTH_WARN_COOLDOWN_SEC:-300}"
-      HEALTH_HTTP_TIMEOUT: "${HEALTH_HTTP_TIMEOUT:-5}"
-      HEALTH_EXPECT_MIN: "${HEALTH_EXPECT_MIN:-200}"
-      HEALTH_EXPECT_MAX: "${HEALTH_EXPECT_MAX:-399}"
-      HEALTH_WARN_ON_RECOVERY: "${HEALTH_WARN_ON_RECOVERY:-0}"
-      HEALTH_NOTIFY_URL: "${HEALTH_NOTIFY_URL:-http://127.0.0.1:9080/notify}"
-      HEALTH_ENDPOINT: "${HEALTH_ENDPOINT:-/serverStats}"
-      SNAPPY_API_BASE: "${SNAPPY_API_BASE:-https://127.0.0.1:8000}"
-      SNAPPY_API_TIMEOUT: "${SNAPPY_API_TIMEOUT:-5}"
-
-      # Notification display
-      NOTIFY_TITLE_PREFIX: "${NOTIFY_TITLE_PREFIX:-Snappier}"
-      NOTIFY_DESC_LIMIT: "${NOTIFY_DESC_LIMIT:-900}"
 
       # FFmpeg wrapper log
       FFMPEG_WRAPPER_LOG: "/root/SnappierServer/logs/ffmpeg_wrapper.log"
@@ -690,9 +589,6 @@ EPG_INTERVAL_HOURS=6
 # EPG_URLS_JSON=[{"url":"https://example.com/xmltv.php?username=U&password=P","name":"Provider1","priority":1,"enabled":true,"tvGuide":true}]
 EPG_URLS_JSON=
 
-# Hosts allowed to talk plain HTTP (never upgraded to HTTPS). Comma-separated.
-ALLOW_HTTP_HOSTS=localhost,127.0.0.1,snappier-server
-
 # ---------- Recording / download ----------
 ENABLE_REMUX=1
 DOWNLOAD_SPEED_LIMIT_MBS=0
@@ -718,37 +614,6 @@ COMSKIP_INI=/usr/local/etc/comskip.ini
 # Non-H.264 sources keep Snappier's transcode args unchanged. Disable (0) if you
 # hit playback issues.
 HLS_OPTIMIZE_ENABLED=1
-
-# ---------- Notifications (webhook) ----------
-# Port the FastAPI webhook listens on inside the container. 0 = disable.
-NOTIFICATION_HTTP_PORT=9080
-NOTIFICATION_SSE_PATH=/events
-NOTIFY_TITLE_PREFIX=Snappier
-NOTIFY_DESC_LIMIT=900
-
-# ---------- Pushover (optional) ----------
-# Leave blank to disable.
-PUSHOVER_USER_KEY=
-PUSHOVER_APP_TOKEN=
-
-# ---------- TMDB metadata enrichment (optional) ----------
-# Free API key: https://www.themoviedb.org/settings/api
-TMDB_ENABLED=1
-TMDB_API_KEY=
-TMDB_CACHE_MAX_SIZE=500
-TMDB_TIMEOUT=5
-
-# ---------- Health watcher ----------
-HEALTH_INTERVAL_SEC=30
-HEALTH_FAIL_THRESHOLD=3
-HEALTH_WARN_COOLDOWN_SEC=300
-HEALTH_HTTP_TIMEOUT=5
-HEALTH_EXPECT_MIN=200
-HEALTH_EXPECT_MAX=399
-HEALTH_WARN_ON_RECOVERY=0
-HEALTH_ENDPOINT=/serverStats
-SNAPPY_API_BASE=https://127.0.0.1:8000
-SNAPPY_API_TIMEOUT=5
 
 # ============================================================
 # VPN (gluetun)
@@ -891,21 +756,6 @@ supply your own.
 
 ---
 
-## Notifications
-
-A built-in webhook sends events to your phone through
-[Pushover](https://pushover.net) when `PUSHOVER_USER_KEY` and
-`PUSHOVER_APP_TOKEN` are set. A free [TMDB](https://www.themoviedb.org/settings/api)
-key (`TMDB_API_KEY`) adds posters and descriptions.
-
-- **Health alerts** (the server stops responding) work as expected.
-- **Recording alerts** (scheduled, started, finished) come from a log monitor
-  that watches `server.log` in the data folder. Current Snappier releases
-  write their log to `logs/server.log` instead, so recording alerts don't
-  fire for now. This is inherited from the original image.
-
----
-
 ## Everyday commands
 
 Run these in the folder with the compose file. For the VPN setup, add
@@ -1033,7 +883,7 @@ lists every supported variable with a comment on each.
 
 This image is built on
 **[RyDizz214/snappier-server-docker](https://github.com/RyDizz214/snappier-server-docker)**.
-The entrypoint, notification webhook, helper scripts, FFmpeg and Comskip
+The entrypoint, helper scripts, FFmpeg and Comskip
 wrappers and the compose files are his work, used here with credit (the
 source commit is recorded in [`UPSTREAM`](UPSTREAM)). A big thank you to
 RyDizz214 for all the hard work that went into his container; it is the
@@ -1077,8 +927,21 @@ the lines from [GPU acceleration](#gpu-acceleration).
 - **`snappier-select.sh`** (new): installs the build chosen by
   `SNAPPIER_VERSION`, verifies it, caches it, then starts the original
   entrypoint.
-- **`requirements.txt`** (new): the original's Python packages, pinned to the
-  versions in its published image.
+- **`requirements.txt`** (new): the one Python package the remaining helper
+  uses, pinned to the version in the original's published image.
+- **Push notifications removed:** the notification webhook, the log monitor
+  that fed it, the health watcher and the TMDB lookup for notifications are
+  not in this image, with their variables and port `9080`. The log monitor
+  read `server.log` in the data folder, which current Snappier releases no
+  longer write, so no recording alert could fire. Snappier Server's own TMDB
+  metadata is not affected.
+- **`scripts/metadata_fixer.py`:** the clean-up of leftover metadata keeps
+  the metadata of a recording that is still on the schedule. In the original,
+  a recording scheduled more than about five minutes ahead lost its metadata
+  before it started and was listed without a channel or title.
+- **`entrypoint.sh`:** a `config.json` that cannot be read is left untouched
+  instead of being replaced by a file holding only the API token, and the
+  token is written through a temporary file.
 - **`ffmpeg-wrapper.sh`:** uses FFmpeg's built-in AAC encoder where
   `libfdk_aac` is requested, at the same bitrate and channel count.
 - **`scripts/comskip-wrapper.sh`:** decodes on an Intel or NVIDIA GPU when one

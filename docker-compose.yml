@@ -30,7 +30,6 @@ services:
     ports:
       # [mackid1993] On your network, so the Snappier IPTV app can reach it
       - "${HOST_PORT:-8000}:8000"
-      - "127.0.0.1:${NOTIFICATION_HTTP_PORT:-9080}:${NOTIFICATION_HTTP_PORT:-9080}"
 
     env_file:
       - .env
@@ -58,7 +57,6 @@ services:
       ENABLE_REMUX: "${ENABLE_REMUX:-0}"
       USE_CURL_TO_DOWNLOAD: "${USE_CURL_TO_DOWNLOAD:-false}"
       DOWNLOAD_SPEED_LIMIT_MBS: "${DOWNLOAD_SPEED_LIMIT_MBS:-0}"
-      RECORDING_NOTIFY_URL: "http://127.0.0.1:9080/notify"
 
       # Catch-up extension
       CATCHUP_EXTENSION_ENABLED: "${CATCHUP_EXTENSION_ENABLED:-1}"
@@ -73,37 +71,6 @@ services:
       # Node.js heap (for large EPG merges)
       PKG_NODE_OPTIONS: "--max-old-space-size=16384"
       NODE_OPTIONS: "--max-old-space-size=16384"
-
-      # Notification webhook
-      NOTIFICATION_HTTP_PORT: "${NOTIFICATION_HTTP_PORT:-9080}"
-      NOTIFICATION_SSE_PATH: "${NOTIFICATION_SSE_PATH:-/events}"
-
-      # Pushover
-      PUSHOVER_USER_KEY: "${PUSHOVER_USER_KEY:-}"
-      PUSHOVER_APP_TOKEN: "${PUSHOVER_APP_TOKEN:-}"
-
-      # TMDB enrichment
-      TMDB_ENABLED: "${TMDB_ENABLED:-1}"
-      TMDB_API_KEY: "${TMDB_API_KEY:-}"
-      TMDB_CACHE_MAX_SIZE: "${TMDB_CACHE_MAX_SIZE:-500}"
-      TMDB_TIMEOUT: "${TMDB_TIMEOUT:-3}"
-
-      # Health watcher
-      HEALTH_INTERVAL_SEC: "${HEALTH_INTERVAL_SEC:-30}"
-      HEALTH_FAIL_THRESHOLD: "${HEALTH_FAIL_THRESHOLD:-3}"
-      HEALTH_WARN_COOLDOWN_SEC: "${HEALTH_WARN_COOLDOWN_SEC:-300}"
-      HEALTH_HTTP_TIMEOUT: "${HEALTH_HTTP_TIMEOUT:-5}"
-      HEALTH_EXPECT_MIN: "${HEALTH_EXPECT_MIN:-200}"
-      HEALTH_EXPECT_MAX: "${HEALTH_EXPECT_MAX:-399}"
-      HEALTH_WARN_ON_RECOVERY: "${HEALTH_WARN_ON_RECOVERY:-0}"
-      HEALTH_NOTIFY_URL: "${HEALTH_NOTIFY_URL:-http://127.0.0.1:9080/notify}"
-      HEALTH_ENDPOINT: "${HEALTH_ENDPOINT:-/serverStats}"
-      SNAPPY_API_BASE: "${SNAPPY_API_BASE:-http://127.0.0.1:8000}"
-      SNAPPY_API_TIMEOUT: "${SNAPPY_API_TIMEOUT:-5}"
-
-      # Notification display
-      NOTIFY_TITLE_PREFIX: "${NOTIFY_TITLE_PREFIX:-Snappier}"
-      NOTIFY_DESC_LIMIT: "${NOTIFY_DESC_LIMIT:-900}"
 
       # FFmpeg wrapper log
       FFMPEG_WRAPPER_LOG: "/root/SnappierServer/logs/ffmpeg_wrapper.log"

@@ -825,7 +825,7 @@ def _get_existing_uuids():
 
 
 def _get_scheduled_uuids():
-    """UUIDs of recordings the server still has on its schedule (waiting to start, or running).
+    """[mackid1993] UUIDs of recordings the server still has on its schedule (waiting to start, or running).
 
     A recording scheduled by hand for later gets its metadata file the moment it is scheduled, hours before
     its recording file exists. Without this, cleanup_orphans() took that metadata for a leftover and deleted

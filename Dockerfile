@@ -2,7 +2,7 @@
 # Snappier Server, build chosen at runtime
 #
 # Mirrors ghcr.io/rydizz214/snappier-server-docker (Dockerfile, entrypoint,
-# notify webhook, helper scripts and wrappers by RyDizz214; see README) with
+# helper scripts and wrappers by RyDizz214; see README) with
 # two differences:
 #
 #   1. The Snappier Server CLI is not baked in. At container start
@@ -259,8 +259,8 @@ LABEL org.opencontainers.image.source="https://github.com/mackid1993/snappier-se
 LABEL org.opencontainers.image.version="${VERSION}"
 LABEL org.opencontainers.image.created="${BUILD_DATE}"
 
-# Python dependencies for webhook and helper scripts: upstream's packages,
-# pinned to the versions in its published image.
+# [mackid1993] The one Python package the remaining helper (xtream_cache.py)
+# uses, pinned to the version in upstream's published image.
 COPY requirements.txt /tmp/requirements.txt
 RUN python3 -m pip install --no-cache-dir --break-system-packages -r /tmp/requirements.txt \
  && rm /tmp/requirements.txt
@@ -274,10 +274,8 @@ RUN mkdir -p /opt/SnappierServer \
  && ln -sf /opt/SnappierServer /root/SnappierServer \
  && echo '{}' > /opt/SnappierServer/config.json
 
-# Notification webhook + helper scripts
-COPY notify/enhanced_webhook.py notify/tmdb_helper.py /opt/notify/
-COPY scripts/health_watcher.py scripts/log_monitor.sh scripts/metadata_fixer.py scripts/timestamp_helpers.py scripts/xtream_cache.py /opt/scripts/
-RUN chmod +x /opt/scripts/*.sh 2>/dev/null || true
+# Helper scripts
+COPY scripts/metadata_fixer.py scripts/xtream_cache.py /opt/scripts/
 
 # FFmpeg wrapper (becomes /usr/local/bin/ffmpeg, calls ffmpeg.real under the hood)
 COPY ffmpeg-wrapper.sh /usr/local/bin/ffmpeg
@@ -320,24 +318,9 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/snappier-select.sh
 
 # Default environment variables (TZ intentionally unset, as upstream)
 ENV PORT=8000 \
-    NOTIFICATION_HTTP_PORT=9080 \
-    NOTIFICATION_SSE_PATH=/events \
-    NOTIFY_TITLE_PREFIX="Snappier" \
-    SNAPPY_API_BASE="http://127.0.0.1:8000" \
-    SNAPPY_API_TIMEOUT=5 \
-    NOTIFY_DESC_LIMIT=900 \
-    HEALTH_INTERVAL_SEC=30 \
-    HEALTH_FAIL_THRESHOLD=3 \
-    HEALTH_WARN_COOLDOWN_SEC=300 \
-    HEALTH_HTTP_TIMEOUT=5 \
-    HEALTH_EXPECT_MIN=200 \
-    HEALTH_EXPECT_MAX=399 \
-    HEALTH_WARN_ON_RECOVERY=0 \
-    HEALTH_NOTIFY_URL="http://127.0.0.1:9080/notify" \
-    HEALTH_ENDPOINT="/serverStats" \
     SNAPPIER_VERSION=stable
 
-EXPOSE 8000 9080
+EXPOSE 8000
 
 HEALTHCHECK --interval=60s --timeout=5s --retries=3 \
   CMD timeout 2 bash -c 'echo > /dev/tcp/127.0.0.1/8000' || exit 1
