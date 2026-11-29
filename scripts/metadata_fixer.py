@@ -824,6 +824,28 @@ def _get_existing_uuids():
     return uuids
 
 
+def _get_scheduled_uuids():
+    """UUIDs of recordings the server still has on its schedule (waiting to start, or running).
+
+    A recording scheduled by hand for later gets its metadata file the moment it is scheduled, hours before
+    its recording file exists. Without this, cleanup_orphans() took that metadata for a leftover and deleted
+    it within five minutes, and the recording later showed with no name ("Unsorted").
+
+    Returns None when the schedule cannot be read, so the caller removes nothing.
+    """
+    path = os.path.join(RECORDING_DIRS[0], "schedules.json")
+    if not os.path.exists(path):
+        return set()
+    try:
+        with open(path, "r", encoding="utf-8") as f:
+            data = json.load(f)
+    except (OSError, ValueError):
+        return None
+    if not isinstance(data, dict):
+        return None
+    return {str(k).lower() for k in data}
+
+
 def cleanup_orphans():
     """Remove metadata files whose recording no longer exists. Returns count removed."""
     pattern = os.path.join(METADATA_DIR, "*.meta.json")
@@ -831,7 +853,10 @@ def cleanup_orphans():
     if not meta_files:
         return 0
 
-    existing = _get_existing_uuids()
+    scheduled = _get_scheduled_uuids()
+    if scheduled is None:
+        return 0
+    existing = _get_existing_uuids() | scheduled
     removed = 0
     for fp in meta_files:
         fname = os.path.basename(fp)
