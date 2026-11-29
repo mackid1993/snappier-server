@@ -275,7 +275,8 @@ RUN mkdir -p /opt/SnappierServer \
  && echo '{}' > /opt/SnappierServer/config.json
 
 # Helper scripts
-COPY scripts/metadata_fixer.py scripts/xtream_cache.py /opt/scripts/
+COPY scripts/metadata_fixer.py scripts/xtream_cache.py scripts/comskip_resume.sh /opt/scripts/
+RUN chmod +x /opt/scripts/comskip_resume.sh
 
 # FFmpeg wrapper (becomes /usr/local/bin/ffmpeg, calls ffmpeg.real under the hood)
 COPY ffmpeg-wrapper.sh /usr/local/bin/ffmpeg

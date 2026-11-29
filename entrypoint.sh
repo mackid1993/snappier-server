@@ -117,6 +117,12 @@ start_helpers () {
     log "Starting metadata_fixer ..."
     ( exec python3 -u /opt/scripts/metadata_fixer.py >>"${LOG_ROOT}/metadata_fixer.log" 2>&1 ) & echo $! > /tmp/metadata_fixer.pid
   fi
+
+  # [mackid1993] comskip_resume.sh — finishes commercial scans a container stop cut short
+  if [[ -x /opt/scripts/comskip_resume.sh ]]; then
+    log "Starting comskip_resume ..."
+    ( exec /opt/scripts/comskip_resume.sh >>/root/SnappierServer/logs/comskip_resume.log 2>&1 ) &
+  fi
 }
 
 # -----------------------------

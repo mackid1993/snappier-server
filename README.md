@@ -35,6 +35,8 @@ This image runs Snappier Server in Docker on Intel/AMD (`amd64`) and ARM
   a recording (a router restart, a provider hiccup), the recording waits and
   carries on in the same file when the channel is back, until the show ends.
   See [Recordings and outages](#recordings-and-outages).
+- **Commercial scans are finished after a restart.** A Comskip scan that a
+  container stop cut short is run again at the next start.
 - **A redistributable FFmpeg** (no non-free components) and a smaller image.
 - **Monthly rebuilds** on the 1st with a fresh Ubuntu base and current
   packages, so security fixes arrive on their own. Pull `latest` to get them.
@@ -782,6 +784,11 @@ skip them. It takes a few minutes per recording; use a GPU to take most of
 the load off the CPU. `COMSKIP_INI` points at its tuning file if you want to
 supply your own.
 
+Snappier Server starts the scan when a recording ends and does not start it
+again after a restart. If the container is stopped in the middle of a scan,
+this image runs that scan again about a minute after the next start
+(`logs/comskip_resume.log` in the data folder says what it picked up).
+
 ---
 
 ## Recordings and outages
@@ -1009,6 +1016,8 @@ the lines from [GPU acceleration](#gpu-acceleration).
   ([Recordings and outages](#recordings-and-outages)).
 - **`scripts/comskip-wrapper.sh`:** decodes on an Intel or NVIDIA GPU when one
   is present, with a CPU retry.
+- **`scripts/comskip_resume.sh`** (new): runs again the commercial scans a
+  container stop cut short.
 - **`docker-compose.yml`, `docker-compose.vpn.yml`, `example.env`,
   `example.vpn.env`:** the VPN setup is a complete compose file with its own
   `.env` instead of an overlay on the base file; the image
