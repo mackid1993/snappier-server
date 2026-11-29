@@ -135,7 +135,7 @@ services:
       HEALTH_WARN_ON_RECOVERY: "${HEALTH_WARN_ON_RECOVERY:-0}"
       HEALTH_NOTIFY_URL: "${HEALTH_NOTIFY_URL:-http://127.0.0.1:9080/notify}"
       HEALTH_ENDPOINT: "${HEALTH_ENDPOINT:-/serverStats}"
-      SNAPPY_API_BASE: "${SNAPPY_API_BASE:-https://127.0.0.1:8000}"
+      SNAPPY_API_BASE: "${SNAPPY_API_BASE:-http://127.0.0.1:8000}"
       SNAPPY_API_TIMEOUT: "${SNAPPY_API_TIMEOUT:-5}"
 
       # Notification display
