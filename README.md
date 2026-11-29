@@ -261,11 +261,20 @@ CATCHUP_EXTENSION_ENABLED=1
 CATCHUP_BUFFER_MINUTES=5
 
 # ---------- Recordings and outages ----------
-# [mackid1993] A recording of a live channel keeps going when its channel
-# drops: it tries again after 1, 2, 4, 8 and 16 seconds, then every
-# LIVE_RESTART_WAIT_MAX seconds, until the show ends.
-# LIVE_RECONNECT_DELAY_MAX=0 turns this off.
+# [mackid1993] When a channel drops during a recording, the recording waits
+# and carries on when the channel is back. It never gives up by itself; it
+# ends when the show ends. Most people should leave both of these alone.
+#
+# How often to check for the channel, in seconds, once it has been gone a
+# while. This is a pace, not a time limit: it checks after 1, 2, 4, 8 and 16
+# seconds first, then every this many seconds. Lower = back sooner after an
+# outage, and more requests to your provider while it lasts.
 LIVE_RESTART_WAIT_MAX=30
+#
+# How long FFmpeg itself keeps trying before it is started again (30 = about
+# 50 seconds). A drop shorter than that leaves no join in the recording.
+# 0 switches the whole feature off: recordings then end when their channel
+# drops, as Snappier records by default.
 LIVE_RECONNECT_DELAY_MAX=30
 
 # ---------- Commercial detection (Comskip) ----------
@@ -622,11 +631,20 @@ CATCHUP_EXTENSION_ENABLED=1
 CATCHUP_BUFFER_MINUTES=5
 
 # ---------- Recordings and outages ----------
-# [mackid1993] A recording of a live channel keeps going when its channel
-# drops: it tries again after 1, 2, 4, 8 and 16 seconds, then every
-# LIVE_RESTART_WAIT_MAX seconds, until the show ends.
-# LIVE_RECONNECT_DELAY_MAX=0 turns this off.
+# [mackid1993] When a channel drops during a recording, the recording waits
+# and carries on when the channel is back. It never gives up by itself; it
+# ends when the show ends. Most people should leave both of these alone.
+#
+# How often to check for the channel, in seconds, once it has been gone a
+# while. This is a pace, not a time limit: it checks after 1, 2, 4, 8 and 16
+# seconds first, then every this many seconds. Lower = back sooner after an
+# outage, and more requests to your provider while it lasts.
 LIVE_RESTART_WAIT_MAX=30
+#
+# How long FFmpeg itself keeps trying before it is started again (30 = about
+# 50 seconds). A drop shorter than that leaves no join in the recording.
+# 0 switches the whole feature off: recordings then end when their channel
+# drops, as Snappier records by default.
 LIVE_RECONNECT_DELAY_MAX=30
 
 # ---------- Commercial detection (Comskip) ----------
@@ -812,12 +830,25 @@ This covers the channel going away while the container keeps running. If the
 container itself is stopped, the recording ends; Snappier Server does not take
 a recording up again after a restart.
 
-Two optional variables tune it; neither needs setting:
+Two settings in `.env` tune it. Most people should leave both alone.
 
-| Variable | Default | What it does |
-|---|---|---|
-| `LIVE_RESTART_WAIT_MAX` | `30` | Longest wait, in seconds, between tries once FFmpeg has been started again. |
-| `LIVE_RECONNECT_DELAY_MAX` | `30` | FFmpeg's own give-up point for the first tries. `0` turns all of this off and leaves recordings as Snappier starts them. |
+**`LIVE_RESTART_WAIT_MAX`** (default `30`): how often, in seconds, to check
+for the channel once it has been gone a while. It is a pace, not a time
+limit. The recording never gives up by itself; it ends when the show ends.
+
+- With `30`, a recording is back at most 30 seconds after its channel
+  returns, and an hour-long outage costs about 120 small requests.
+- Lower it (for example `10`) to be back sooner, at the price of more
+  requests to your provider during an outage.
+- Raise it (for example `60`) if your provider limits how often you may ask.
+
+**`LIVE_RECONNECT_DELAY_MAX`** (default `30`): how long FFmpeg itself keeps
+trying before it is started again. `30` means about 50 seconds. A drop
+shorter than that is ridden out with no join in the recording at all.
+
+- Leave it at `30` unless you have a reason.
+- Set it to `0` to switch the whole feature off. Recordings then end when
+  their channel drops, as Snappier records by default.
 
 Catch-up, film and series downloads are not changed.
 
