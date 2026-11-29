@@ -83,7 +83,6 @@ services:
       PORT: "8000"
       SNAPPIER_DOMAIN: "${SNAPPIER_DOMAIN:-snappier.local}"
       SNAPPIER_API_TOKEN: "${SNAPPIER_API_TOKEN:-}"
-      LOG_ROTATE_ENABLED: "0"
 
       # EPG
       ENABLE_EPG: "${ENABLE_EPG:-1}"
