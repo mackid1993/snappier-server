@@ -84,17 +84,6 @@ services:
       - ${DATA_DIR:-./data}:/root/SnappierServer
       - ${DATA_DIR:-./data}/certs:/opt/SnappierServer/certs:ro
 
-    healthcheck:
-      test:
-        - CMD
-        - bash
-        - -c
-        - timeout 2 bash -c 'echo > /dev/tcp/127.0.0.1/8000' 2>/dev/null
-      interval: 30s
-      timeout: 8s
-      retries: 3
-      start_period: 25s
-
 networks:
   default:
     enable_ipv6: false

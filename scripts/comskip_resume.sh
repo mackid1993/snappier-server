@@ -12,16 +12,16 @@
 # time, with the same program and settings file the server uses.
 set -u
 
-RECORDINGS_DIR="${RECORDINGS_DIR:-/root/SnappierServer/Recordings}"
-CONFIG_FILE="${CONFIG_FILE:-/root/SnappierServer/config.json}"
+RECORDINGS_DIR="/root/SnappierServer/Recordings"
+CONFIG_FILE="/root/SnappierServer/config.json"
 COMSKIP_BIN="${COMSKIP_PATH:-/usr/local/bin/comskip}"
 COMSKIP_INI_FILE="${COMSKIP_INI:-/usr/local/etc/comskip.ini}"
-DELAY="${COMSKIP_RESUME_DELAY:-60}"
+DELAY=60
 
 log(){ printf '[comskip-resume] %s %s\n' "$(date -u +%FT%TZ)" "$*"; }
 
+# Commercial detection is switched on in Snappier's dashboard and saved in config.json.
 enabled(){
-  case "${ENABLE_COMSKIP:-}" in 1|true|TRUE|True) return 0 ;; esac
   [[ "$(jq -r '.enable_comskip // false' "$CONFIG_FILE" 2>/dev/null)" == "true" ]]
 }
 

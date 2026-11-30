@@ -4,24 +4,23 @@ set -euo pipefail
 log(){ printf "[entrypoint] %s %s\n" "$(date -u +%FT%TZ)" "$*"; }
 
 # -----------------------------
-# Core env (with sane defaults)
+# Fixed values and the two settings read from the environment
 # -----------------------------
-PORT="${PORT:-8000}"
-HOST="${HOST:-0.0.0.0}"
+# [mackid1993] The port inside the container, the folders and the wait at shutdown are the same for
+# everyone, so they are fixed here. HOST_PORT in .env chooses the port on your network.
+PORT=8000
+HOST=0.0.0.0
 TZ="${TZ:-America/New_York}"
 
-# [mackid1993] The TV guide, remux, commercial detection and the download limit are Snappier's own
-# settings: they are set in its dashboard and kept in config.json. They are no longer passed in from
-# here, where they overwrote what the dashboard had saved at every start.
-GRACEFUL_SHUTDOWN_TIMEOUT="${GRACEFUL_SHUTDOWN_TIMEOUT:-10}"  # seconds to wait for processes to shutdown gracefully
+GRACEFUL_SHUTDOWN_TIMEOUT=10  # seconds to wait for processes to shutdown gracefully
 
-RECORDINGS_DIR="${RECORDINGS_DIR:-/root/SnappierServer/Recordings}"
-MOVIES_DIR="${MOVIES_DIR:-/root/SnappierServer/Movies}"
-SERIES_DIR="${SERIES_DIR:-/root/SnappierServer/TVSeries}"
-
-EPG_CACHE="${EPG_CACHE:-/root/SnappierServer/epg/epg_cache.json}"
-
-LOG_ROOT="${LOG_ROOT:-/logs}"
+DATA_ROOT="/root/SnappierServer"
+RECORDINGS_DIR="${DATA_ROOT}/Recordings"
+MOVIES_DIR="${DATA_ROOT}/Movies"
+SERIES_DIR="${DATA_ROOT}/TVSeries"
+# [mackid1993] Helper logs go to logs/ in the data folder, next to the server's own, so they are still
+# there after the container is re-created.
+LOG_ROOT="${DATA_ROOT}/logs"
 
 # API token
 SNAPPIER_API_TOKEN="${SNAPPIER_API_TOKEN:-}"
@@ -40,19 +39,21 @@ fi
 
 # Layout / directories
 # -----------------------------
-mkdir -p "${LOG_ROOT}" /root/SnappierServer/epg /root/SnappierServer/logs || true
+mkdir -p "${LOG_ROOT}" "${DATA_ROOT}/epg" || true
 mkdir -p "${RECORDINGS_DIR}" "${MOVIES_DIR}" "${SERIES_DIR}" || true
 
 # -----------------------------
 # Persist API token into config.json
 # -----------------------------
 CONFIG_FILE="/root/SnappierServer/config.json"
+# >>> config guard (scripts/remove-config-guard.sh takes these lines out)
 # [mackid1993] Before anything reads config.json: if it is empty, unreadable, or has lost every provider,
 # playlist login, guide source and media server at once, put it back from the newest copy the config guard
 # kept (config-backups/ in the data folder). A file that is not there at all is left alone.
 if [[ -f /opt/scripts/config_guard.py ]]; then
   python3 /opt/scripts/config_guard.py --once 2>&1 | while IFS= read -r line; do log "${line}"; done || true
 fi
+# <<< config guard
 if [[ ! -f "${CONFIG_FILE}" ]]; then
   echo '{}' > "${CONFIG_FILE}"
 fi
@@ -110,16 +111,18 @@ start_helpers () {
     ( exec python3 -u /opt/scripts/metadata_fixer.py >>"${LOG_ROOT}/metadata_fixer.log" 2>&1 ) & echo $! > /tmp/metadata_fixer.pid
   fi
 
+  # >>> config guard (scripts/remove-config-guard.sh takes these lines out)
   # [mackid1993] config_guard.py — keeps copies of config.json and puts the settings back if they all vanish
   if [[ -f /opt/scripts/config_guard.py ]]; then
     log "Starting config_guard ..."
-    ( exec python3 -u /opt/scripts/config_guard.py >>/root/SnappierServer/logs/config_guard.log 2>&1 ) &
+    ( exec python3 -u /opt/scripts/config_guard.py >>"${LOG_ROOT}/config_guard.log" 2>&1 ) &
   fi
+  # <<< config guard
 
   # [mackid1993] comskip_resume.sh — finishes commercial scans a container stop cut short
   if [[ -x /opt/scripts/comskip_resume.sh ]]; then
     log "Starting comskip_resume ..."
-    ( exec /opt/scripts/comskip_resume.sh >>/root/SnappierServer/logs/comskip_resume.log 2>&1 ) &
+    ( exec /opt/scripts/comskip_resume.sh >>"${LOG_ROOT}/comskip_resume.log" 2>&1 ) &
   fi
 }
 
@@ -176,34 +179,18 @@ trap cleanup SIGINT SIGTERM
 # -----------------------------
 # Boot sequence
 # -----------------------------
-# 1) Bring up the helper
+# 1) Bring up the helpers
 start_helpers
 
-# 3) Locate binary
+# 2) The server program, where snappier-select.sh installed it
 SNAPPIER_BIN="/opt/SnappierServer/snappier-server-cli"
-if [[ ! -x "${SNAPPIER_BIN}" ]]; then
-  # try versioned fallback
-  SNAPPIER_BIN="/opt/SnappierServer/snappier-server-cli-v${SNAPPIER_SERVER_VERSION:-}-$(uname -m || echo linux-x64)"
-fi
-if [[ ! -x "${SNAPPIER_BIN}" ]]; then
-  ALT_BIN="/opt/SnappierServer/snappier-server"
-  if [[ -x "${ALT_BIN}" ]]; then
-    SNAPPIER_BIN="${ALT_BIN}"
-  fi
-fi
-if [[ ! -x "${SNAPPIER_BIN}" ]]; then
-  ALT_MATCH="$(find /opt/SnappierServer -maxdepth 1 -type f -name 'snappier-server*' | head -n1)"
-  if [[ -n "${ALT_MATCH}" && -x "${ALT_MATCH}" ]]; then
-    SNAPPIER_BIN="${ALT_MATCH}"
-  fi
-fi
 if [[ ! -x "${SNAPPIER_BIN}" ]]; then
   log "ERROR: Snappier Server CLI not found in /opt/SnappierServer"
   ls -la /opt/SnappierServer/ || true
   exit 1
 fi
 
-# 4) Build args & launch
+# 3) Build args & launch
 build_args
 
 # Increase Node.js heap size to 16GB for EPG processing to prevent OOM crashes

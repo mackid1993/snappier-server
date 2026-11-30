@@ -12,11 +12,11 @@ CATCHUP_BUFFER_MINUTES="${CATCHUP_BUFFER_MINUTES:-5}"
 # We only add: network error recovery + timeouts
 NET_FLAGS=( -reconnect_on_network_error 1 -reconnect_on_http_error 4xx,5xx \
             -rw_timeout 15000000 -timeout 15000000 )
-FFMPEG_REAL="${FFMPEG_REAL:-/usr/bin/ffmpeg.real}"
+FFMPEG_REAL="/usr/bin/ffmpeg.real"
 
 # Logging
-LOG_FILE="${FFMPEG_WRAPPER_LOG:-/root/SnappierServer/logs/ffmpeg_wrapper.log}"
-LOG_MAX_BYTES="${FFMPEG_WRAPPER_LOG_MAX:-52428800}"  # 50MB default
+LOG_FILE="/root/SnappierServer/logs/ffmpeg_wrapper.log"
+LOG_MAX_BYTES=52428800  # 50 MB, then the log is moved aside once
 _log_rotate_checked=0
 log(){
   if [[ -n "${LOG_FILE}" ]]; then
@@ -32,13 +32,6 @@ log(){
     printf '[ffmpeg-wrapper] %s %s\n' "$(date -u +%FT%TZ)" "$*" >> "${LOG_FILE}" 2>/dev/null || true
   fi
 }
-
-# Warn loudly if the pre-2.0.0 name is still set. Falling back to the default
-# silently would quietly change every catch-up download length.
-if [[ -n "${CATCHUP_BUFFER_SECONDS:-}" ]]; then
-  log "WARNING: CATCHUP_BUFFER_SECONDS is no longer read (removed in 2.0.0)." \
-      "Use CATCHUP_BUFFER_MINUTES instead — currently ${CATCHUP_BUFFER_MINUTES} minute(s)."
-fi
 
 # -------- Helpers --------
 is_http_like(){ [[ "$1" == http://* || "$1" == https://* ]]; }
@@ -60,7 +53,7 @@ LIVE_RESTART_WAIT_MAX="${LIVE_RESTART_WAIT_MAX:-30}"
 # The file name carries the show's own end. Snappier may record past it (recording padding, up to 180
 # minutes after), and it is Snappier that ends the recording. So FFmpeg is started again for up to this
 # many minutes past the end in the name; without it, an outage near the end of a show cost the padding.
-LIVE_AFTER_END_MINUTES="${LIVE_AFTER_END_MINUTES:-180}"
+LIVE_AFTER_END_MINUTES=180
 LIVE_FLAGS=()
 
 is_live_recording(){
@@ -101,6 +94,8 @@ extend_live_reconnect(){
   ARGS=("${new_args[@]}")
   LIVE_FLAGS=( -reconnect_delay_max "${LIVE_RECONNECT_DELAY_MAX}" -reconnect_delay_total_max 4294 -reconnect_max_retries 1000000
                -rw_timeout "$(( LIVE_READ_TIMEOUT * 1000000 ))" -timeout "$(( LIVE_READ_TIMEOUT * 1000000 ))" )
+  # The general 15-second timeouts are left out for a live recording, so FFmpeg is given one value, not two.
+  NET_FLAGS=( -reconnect_on_network_error 1 -reconnect_on_http_error 4xx,5xx )
 }
 
 # -------- [mackid1993/snappier-server] A live recording runs until its show ends --------

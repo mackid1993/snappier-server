@@ -308,8 +308,7 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/snappier-select.sh
 # [mackid1993] COMSKIP_PATH and COMSKIP_INI point Snappier at this image's own
 # Comskip. They are the same for everyone, so they live here and not in the
 # compose files; set COMSKIP_INI in .env only to use a tuning file of your own.
-ENV PORT=8000 \
-    SNAPPIER_VERSION=stable \
+ENV SNAPPIER_VERSION=stable \
     COMSKIP_PATH=/usr/local/bin/comskip \
     COMSKIP_INI=/usr/local/etc/comskip.ini
 
