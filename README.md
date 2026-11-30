@@ -861,6 +861,18 @@ shorter than that is ridden out with no join in the recording at all.
 - Set it to `0` to switch the whole feature off. Recordings then end when
   their channel drops, as Snappier records by default.
 
+**`LIVE_READ_TIMEOUT`** (default `30`): how many seconds a recording waits
+for video before it hangs up and connects again. Snappier's own value is 10.
+Some channels arrive in bursts, one piece every few seconds, and at 10 a
+single late piece made the recorder reconnect, which leaves a join in the
+recording (a few seconds repeated or missing, and a broken picture for a
+moment). At `30` a late piece is simply recorded late.
+
+- Leave it at `30` unless recordings of one channel show such joins; then
+  try `45` or `60`.
+- The price of a higher number is that a channel that is really gone is
+  noticed that many seconds later.
+
 Catch-up, film and series downloads are not changed.
 
 ---

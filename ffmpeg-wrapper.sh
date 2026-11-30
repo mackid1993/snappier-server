@@ -172,19 +172,34 @@ is_live_recording(){
   [[ "$live_in" == "1" && "$hls_out" == "0" ]]
 }
 
+# Snappier also starts a live recording with -timeout 10000000: FFmpeg hangs up when its channel sends
+# nothing for 10 seconds, and then connects again. A channel that arrives in bursts (one piece every few
+# seconds) passes 10 seconds whenever a single piece is late, and every new connection starts with video
+# the file already has, or after video it missed. So a late piece cost a join in the file: a few seconds
+# shown twice or lost, and a broken picture until the next full frame. A recording of a live channel now
+# waits LIVE_READ_TIMEOUT seconds (default 30) for video before it hangs up, so a late piece is just
+# recorded late. A channel that is really gone is noticed after that many seconds instead of 10.
+LIVE_READ_TIMEOUT="${LIVE_READ_TIMEOUT:-30}"
+[[ "${LIVE_READ_TIMEOUT}" =~ ^[0-9]+$ && "${LIVE_READ_TIMEOUT}" -ge 10 ]] || LIVE_READ_TIMEOUT=30
+
 extend_live_reconnect(){
-  local new_args=() i=0 arg
+  local new_args=() i=0 arg before_input=1
   while [[ $i -lt ${#ARGS[@]} ]]; do
     arg="${ARGS[$i]}"
     case "$arg" in
       -reconnect_delay_max|-reconnect_delay_total_max|-reconnect_max_retries)
         i=$((i+2)); continue ;;
+      -timeout|-rw_timeout)
+        # only the input's own setting, which stands before -i
+        if [[ "${before_input}" == "1" ]]; then i=$((i+2)); continue; fi ;;
+      -i) before_input=0 ;;
     esac
     new_args+=("$arg")
     i=$((i+1))
   done
   ARGS=("${new_args[@]}")
-  LIVE_FLAGS=( -reconnect_delay_max "${LIVE_RECONNECT_DELAY_MAX}" -reconnect_delay_total_max 4294 -reconnect_max_retries 1000000 )
+  LIVE_FLAGS=( -reconnect_delay_max "${LIVE_RECONNECT_DELAY_MAX}" -reconnect_delay_total_max 4294 -reconnect_max_retries 1000000
+               -rw_timeout "$(( LIVE_READ_TIMEOUT * 1000000 ))" -timeout "$(( LIVE_READ_TIMEOUT * 1000000 ))" )
 }
 
 # -------- [mackid1993/snappier-server] A live recording runs until its show ends --------
