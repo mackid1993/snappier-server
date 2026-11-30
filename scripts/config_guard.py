@@ -11,7 +11,6 @@ config.json holds everything set up in the dashboard. This helper watches the fi
   * At container start (--once) a config.json that is empty or cannot be read is put back the same way.
 
 Removing things one list at a time is left alone, and so is a config.json deleted to start over.
-CONFIG_GUARD=0 turns the helper off.
 """
 import glob
 import json
@@ -125,8 +124,6 @@ def check(at_start=False):
 
 
 def main():
-    if os.environ.get("CONFIG_GUARD", "1").strip().lower() in ("0", "false", "no", "off"):
-        return
     if "--once" in sys.argv:
         check(at_start=True)
         return

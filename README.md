@@ -183,32 +183,6 @@ SNAPPIER_API_TOKEN=
 # logs, config). Will be created on first boot. Relative paths are resolved
 # against the directory containing docker-compose.yml.
 DATA_DIR=./data
-
-# ---------- Snappier's own settings ----------
-# [mackid1993] The TV guide, remux to .mkv, commercial detection, the download
-# speed limit and the like are set in the dashboard (Settings) and saved in
-# config.json in the data folder. They are not set here.
-
-# ---------- Optional: recordings and outages ----------
-# [mackid1993] When a channel drops during a recording, the recording waits
-# and carries on when the channel is back, until the show ends. The defaults
-# suit most people. To change one, remove the # (see "Recordings and outages"
-# in the README for what each number means).
-#LIVE_RESTART_WAIT_MAX=30
-#LIVE_RECONNECT_DELAY_MAX=30
-#LIVE_READ_TIMEOUT=30
-
-# ---------- Optional: catch-up downloads ----------
-# Adds this many minutes to every catch-up download so the end of the show
-# isn't clipped. CATCHUP_EXTENSION_ENABLED=0 turns it off.
-#CATCHUP_EXTENSION_ENABLED=1
-#CATCHUP_BUFFER_MINUTES=5
-
-# ---------- Optional: settings guard ----------
-# [mackid1993] The image keeps copies of config.json and puts the settings
-# back if they all vanish at once (see "Your files" in the README).
-# CONFIG_GUARD=0 turns that off.
-#CONFIG_GUARD=1
 ```
 
 </details>
@@ -301,8 +275,7 @@ file is empty or unreadable when the container starts, the file is put back
 from the newest copy within a few seconds and the server takes the settings
 up again without a restart; the emptied file is kept beside the copies and
 `logs/config_guard.log` says what was done. Removing things one list at a
-time is left alone, and so is a `config.json` you delete to start over. Set
-`CONFIG_GUARD=0` in `.env` to turn this off.
+time is left alone, and so is a `config.json` you delete to start over.
 
 **API token.** Snappier creates one on first start and logs where to find it
 (`docker logs snappier-server | grep -i token`): in the dashboard's
@@ -491,32 +464,6 @@ SNAPPIER_API_TOKEN=
 # against the directory containing docker-compose.yml.
 DATA_DIR=./data
 
-# ---------- Snappier's own settings ----------
-# [mackid1993] The TV guide, remux to .mkv, commercial detection, the download
-# speed limit and the like are set in the dashboard (Settings) and saved in
-# config.json in the data folder. They are not set here.
-
-# ---------- Optional: recordings and outages ----------
-# [mackid1993] When a channel drops during a recording, the recording waits
-# and carries on when the channel is back, until the show ends. The defaults
-# suit most people. To change one, remove the # (see "Recordings and outages"
-# in the README for what each number means).
-#LIVE_RESTART_WAIT_MAX=30
-#LIVE_RECONNECT_DELAY_MAX=30
-#LIVE_READ_TIMEOUT=30
-
-# ---------- Optional: catch-up downloads ----------
-# Adds this many minutes to every catch-up download so the end of the show
-# isn't clipped. CATCHUP_EXTENSION_ENABLED=0 turns it off.
-#CATCHUP_EXTENSION_ENABLED=1
-#CATCHUP_BUFFER_MINUTES=5
-
-# ---------- Optional: settings guard ----------
-# [mackid1993] The image keeps copies of config.json and puts the settings
-# back if they all vanish at once (see "Your files" in the README).
-# CONFIG_GUARD=0 turns that off.
-#CONFIG_GUARD=1
-
 # ============================================================
 # VPN (gluetun)
 #
@@ -686,9 +633,8 @@ This covers the channel going away while the container keeps running. A
 restart of the container itself in the middle of a recording is handled by
 Snappier Server, which takes the recording up again when it is back.
 
-Three settings tune it. They are optional lines in `.env`, commented out with
-their defaults; remove the `#` to change one. Most people should leave them
-alone.
+Three settings tune it. None is in `.env` to begin with; to change one, add
+its line to `.env`. Most people should leave them alone.
 
 **`LIVE_RESTART_WAIT_MAX`** (default `30`): how often, in seconds, to check
 for the channel once it has been gone a while. It is a pace, not a time
@@ -830,8 +776,17 @@ The FFmpeg stage compiles the pinned version (9.0.1); pass
 <details>
 <summary>Every variable</summary>
 
-Each setup's full `.env` (under [Install](#install) and [VPN](#vpn-optional))
-lists every supported variable with a comment on each.
+Each setup's `.env` (under [Install](#install) and [VPN](#vpn-optional)) has
+the settings a setup needs. These are also read if you add them to `.env`:
+
+| Variable | Default | What it does |
+|---|---|---|
+| `LIVE_RESTART_WAIT_MAX`, `LIVE_RECONNECT_DELAY_MAX`, `LIVE_READ_TIMEOUT` | `30` each | See [Recordings and outages](#recordings-and-outages). |
+| `CATCHUP_EXTENSION_ENABLED` | `1` | Adds minutes to every catch-up download so the end of the show isn't clipped. `0` turns it off. |
+| `CATCHUP_BUFFER_MINUTES` | `5` | How many minutes are added. |
+| `COMSKIP_INI` | the image's own file | A Comskip tuning file of your own. See [Commercial detection](#commercial-detection). |
+
+Everything else is set in Snappier's dashboard.
 
 </details>
 
@@ -928,7 +883,7 @@ the lines from [GPU acceleration](#gpu-acceleration).
   `.env` instead of an overlay on the base file; the image
   name, `SNAPPIER_VERSION`, one mount for the whole data folder instead of
   per-folder mounts, the GPU lines, port `8000` on your network and
-  `PUBLIC_BASE_URL`; the outage settings as optional lines; the notification,
+  `PUBLIC_BASE_URL`; the notification,
   Pushover, health watcher and `ALLOW_HTTP_HOSTS` settings and the unused
   `SNAPPIER_SERVER_VERSION` build argument are removed. Settings that
   Snappier's dashboard has are no longer variables: `ENABLE_EPG`,
