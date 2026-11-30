@@ -382,8 +382,7 @@ from the newest copy within a few seconds and the server takes the settings
 up again without a restart; the emptied file is kept beside the copies and
 `logs/config_guard.log` says what was done. Removing things one list at a
 time is left alone, and so is a `config.json` you delete to start over. Set
-`CONFIG_GUARD=0` in `.env` and in the compose file's `environment:` list to
-turn this off.
+`CONFIG_GUARD=0` in `.env` to turn this off.
 
 **API token.** Snappier creates one on first start and logs where to find it
 (`docker logs snappier-server | grep -i token`): in the dashboard's
