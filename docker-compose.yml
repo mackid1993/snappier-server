@@ -4,8 +4,7 @@
 # Save this file and .env in one folder, then run: docker compose up -d
 # For the VPN setup use docker-compose.vpn.yml with its own .env instead.
 #
-# Pulls the pre-built multi-arch image from GHCR. To build locally instead,
-# run `docker compose build` from a clone of the repository.
+# Pulls the pre-built multi-arch image from GHCR.
 ########################################
 
 services:
@@ -18,10 +17,6 @@ services:
     runtime: ${DOCKER_RUNTIME:-runc} # NVIDIA only. Set DOCKER_RUNTIME=nvidia. Requires the NVIDIA driver and NVIDIA Container Toolkit on the host
     devices:
       - ${GPU_DEVICE:-/dev/null} # Intel or AMD only. Set GPU_DEVICE=/dev/dri. The default /dev/null always exists and does nothing
-
-    build:
-      context: .
-      dockerfile: Dockerfile
 
     ports:
       # [mackid1993] On your network, so the Snappier IPTV app can reach it

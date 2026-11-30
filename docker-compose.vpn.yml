@@ -62,10 +62,6 @@ services:
     labels:
       - com.centurylinklabs.watchtower.depends-on=snappier-gluetun
 
-    build:
-      context: .
-      dockerfile: Dockerfile
-
     env_file:
       - .env
 

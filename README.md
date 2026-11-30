@@ -73,8 +73,7 @@ own `.env`. Pick one:
 # Save this file and .env in one folder, then run: docker compose up -d
 # For the VPN setup use docker-compose.vpn.yml with its own .env instead.
 #
-# Pulls the pre-built multi-arch image from GHCR. To build locally instead,
-# run `docker compose build` from a clone of the repository.
+# Pulls the pre-built multi-arch image from GHCR.
 ########################################
 
 services:
@@ -87,10 +86,6 @@ services:
     runtime: ${DOCKER_RUNTIME:-runc} # NVIDIA only. Set DOCKER_RUNTIME=nvidia. Requires the NVIDIA driver and NVIDIA Container Toolkit on the host
     devices:
       - ${GPU_DEVICE:-/dev/null} # Intel or AMD only. Set GPU_DEVICE=/dev/dri. The default /dev/null always exists and does nothing
-
-    build:
-      context: .
-      dockerfile: Dockerfile
 
     ports:
       # [mackid1993] On your network, so the Snappier IPTV app can reach it
@@ -394,10 +389,6 @@ services:
         condition: service_healthy
     labels:
       - com.centurylinklabs.watchtower.depends-on=snappier-gluetun
-
-    build:
-      context: .
-      dockerfile: Dockerfile
 
     env_file:
       - .env
@@ -819,13 +810,17 @@ Deleting the whole `data/` folder **also deletes your recordings**.
 <details>
 <summary>Build the image yourself</summary>
 
-Building needs the whole repository (the Dockerfile and scripts). From a
-clone of it:
+The compose files only pull the published image; they do not build. To use
+an image you built yourself, build it from a clone of the repository under
+the same name, then start as usual:
 
 ```bash
-docker compose build
+docker build -t ghcr.io/mackid1993/snappier-server:latest .
 docker compose up -d
 ```
+
+Compose uses the image you built as long as you don't run
+`docker compose pull`.
 
 The FFmpeg stage compiles the pinned version (9.0.1); pass
 `--build-arg FFMPEG_VERSION=latest` for the newest stable FFmpeg.
