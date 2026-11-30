@@ -57,6 +57,10 @@ is_progress_flag(){ [[ "$1" == "-progress" || "$1" == "--progress" ]]; }
 # end, and at their end FFmpeg must give up quickly.
 LIVE_RECONNECT_DELAY_MAX="${LIVE_RECONNECT_DELAY_MAX:-30}"
 LIVE_RESTART_WAIT_MAX="${LIVE_RESTART_WAIT_MAX:-30}"
+# The file name carries the show's own end. Snappier may record past it (recording padding, up to 180
+# minutes after), and it is Snappier that ends the recording. So FFmpeg is started again for up to this
+# many minutes past the end in the name; without it, an outage near the end of a show cost the padding.
+LIVE_AFTER_END_MINUTES="${LIVE_AFTER_END_MINUTES:-180}"
 LIVE_FLAGS=()
 
 is_live_recording(){
@@ -139,8 +143,12 @@ run_live_until_show_ends(){
 
   while :; do
     left=$(( end - $(date +%s) ))
-    if (( left <= 10 )); then break; fi
-    log "Live recording: FFmpeg ended (exit ${rc}) with ${left}s of the show left; starting again in ${wait_s}s"
+    if (( left + LIVE_AFTER_END_MINUTES * 60 <= 10 )); then break; fi
+    if (( left > 0 )); then
+      log "Live recording: FFmpeg ended (exit ${rc}) with ${left}s of the show left; starting again in ${wait_s}s"
+    else
+      log "Live recording: FFmpeg ended (exit ${rc}) $(( -left ))s past the show's end; starting again in ${wait_s}s until Snappier ends the recording"
+    fi
     sleep "${wait_s}" & LIVE_CHILD=$!; wait "${LIVE_CHILD}" || true
     wait_s=$(( wait_s * 2 > LIVE_RESTART_WAIT_MAX ? LIVE_RESTART_WAIT_MAX : wait_s * 2 ))
     run_start=$(date +%s)
@@ -453,7 +461,7 @@ main(){
   if [[ "${SAW_NET_INPUT}" == "1" ]]; then
     log "Executing: ${FFMPEG_REAL} ${READRATE_FLAGS[*]} ${NET_FLAGS[*]} ${LIVE_FLAGS[*]} ${ARGS[*]}"
     if [[ ${#LIVE_FLAGS[@]} -gt 0 ]] && SHOW_END="$(recording_end_epoch "${ARGS[-1]}")"; then
-      log "Live recording: it is kept going until its show ends ($(date -d "@${SHOW_END}" +%H:%M:%S))"
+      log "Live recording: it is kept going until Snappier ends it (show ends $(date -d "@${SHOW_END}" +%H:%M:%S))"
       run_live_until_show_ends "${SHOW_END}"
       exit $?
     fi
