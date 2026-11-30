@@ -10,14 +10,9 @@ PORT="${PORT:-8000}"
 HOST="${HOST:-0.0.0.0}"
 TZ="${TZ:-America/New_York}"
 
-ENABLE_EPG="${ENABLE_EPG:-0}"
-EPG_URL="${EPG_URL:-}"
-# Support both EPG_URLS_JSON and legacy EPG_URLS
-EPG_URLS_JSON="${EPG_URLS_JSON:-${EPG_URLS:-}}"
-EPG_INTERVAL_HOURS="${EPG_INTERVAL_HOURS:-${EPG_REFRESH_INTERVAL:-24}}"
-
-ENABLE_REMUX="${ENABLE_REMUX:-0}"
-DOWNLOAD_SPEED_LIMIT_MBS="${DOWNLOAD_SPEED_LIMIT_MBS:-0}"
+# [mackid1993] The TV guide, remux, commercial detection and the download limit are Snappier's own
+# settings: they are set in its dashboard and kept in config.json. They are no longer passed in from
+# here, where they overwrote what the dashboard had saved at every start.
 GRACEFUL_SHUTDOWN_TIMEOUT="${GRACEFUL_SHUTDOWN_TIMEOUT:-10}"  # seconds to wait for processes to shutdown gracefully
 
 RECORDINGS_DIR="${RECORDINGS_DIR:-/root/SnappierServer/Recordings}"
@@ -100,15 +95,6 @@ fi
 log "==================================="
 log "Snappier starting with:"
 log "  PORT=${PORT}  HOST=${HOST}  TZ=${TZ}"
-log "  ENABLE_EPG=${ENABLE_EPG}  INTERVAL=${EPG_INTERVAL_HOURS}"
-if [[ -n "${EPG_URLS_JSON}" ]]; then
-  log "  EPG_URLS_JSON: present"
-elif [[ -n "${EPG_URL}" ]]; then
-  log "  EPG_URL: ${EPG_URL}"
-else
-  log "  EPG: disabled or no sources"
-fi
-log "  ENABLE_REMUX=${ENABLE_REMUX}  SPEED_LIMIT=${DOWNLOAD_SPEED_LIMIT_MBS} MB/s"
 log "  RECORDINGS=${RECORDINGS_DIR}"
 log "  MOVIES=${MOVIES_DIR}"
 log "  SERIES=${SERIES_DIR}"
@@ -142,22 +128,6 @@ start_helpers () {
 # -----------------------------
 build_args () {
   ARGS=( -p "${PORT}" -h "${HOST}" )
-
-  # EPG switches
-  if [[ "${ENABLE_EPG,,}" == "1" || "${ENABLE_EPG,,}" == "true" ]]; then
-    ARGS+=( -e )
-    if [[ -n "${EPG_URLS_JSON}" ]]; then
-      ARGS+=( -m "${EPG_URLS_JSON}" )
-    elif [[ -n "${EPG_URL}" ]]; then
-      ARGS+=( -u "${EPG_URL}" )
-    fi
-    ARGS+=( -i "${EPG_INTERVAL_HOURS}" )
-  fi
-
-  # Remux
-  if [[ "${ENABLE_REMUX,,}" == "1" || "${ENABLE_REMUX,,}" == "true" ]]; then
-    ARGS+=( -r )
-  fi
 
   # Directories
   ARGS+=( --recordings "${RECORDINGS_DIR}" --movies "${MOVIES_DIR}" --series "${SERIES_DIR}" )

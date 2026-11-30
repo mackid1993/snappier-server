@@ -15,7 +15,7 @@ NET_FLAGS=( -reconnect_on_network_error 1 -reconnect_on_http_error 4xx,5xx \
 FFMPEG_REAL="${FFMPEG_REAL:-/usr/bin/ffmpeg.real}"
 
 # Logging
-LOG_FILE="${FFMPEG_WRAPPER_LOG:-/logs/ffmpeg_wrapper.log}"
+LOG_FILE="${FFMPEG_WRAPPER_LOG:-/root/SnappierServer/logs/ffmpeg_wrapper.log}"
 LOG_MAX_BYTES="${FFMPEG_WRAPPER_LOG_MAX:-52428800}"  # 50MB default
 _log_rotate_checked=0
 log(){
@@ -43,109 +43,6 @@ fi
 # -------- Helpers --------
 is_http_like(){ [[ "$1" == http://* || "$1" == https://* ]]; }
 is_progress_flag(){ [[ "$1" == "-progress" || "$1" == "--progress" ]]; }
-
-# -------- HLS live-playback optimisation --------
-# Snappier >= 1.5 transcodes ALL live streams (libx264/libfdk_aac) for dashboard
-# HLS playback.  For H.264 sources we switch to -c copy (near-zero CPU) since
-# the source is already browser-playable.  Non-H.264 sources keep Snappier's
-# transcode args unchanged.
-HLS_OPTIMIZE_ENABLED="${HLS_OPTIMIZE_ENABLED:-1}"
-# Use the ffprobe shim (not FFPROBE_REAL which points to the raw host binary
-# that can't run without ld-linux wrapper)
-FFPROBE_CMD="/usr/local/bin/ffprobe"
-
-is_hls_live_playback(){
-  local has_net_input=0 has_hls_fmt=0 prev=""
-  for arg in "$@"; do
-    if [[ "$prev" == "-i" ]] && is_http_like "$arg"; then has_net_input=1; fi
-    if [[ "$prev" == "-f" && "$arg" == "hls" ]]; then has_hls_fmt=1; fi
-    prev="$arg"
-  done
-  [[ "$has_net_input" == "1" && "$has_hls_fmt" == "1" ]]
-}
-
-# Extract the -i URL from ARGS
-get_input_url(){
-  local prev=""
-  for arg in "${ARGS[@]}"; do
-    if [[ "$prev" == "-i" ]] && is_http_like "$arg"; then
-      echo "$arg"; return 0
-    fi
-    prev="$arg"
-  done
-  return 1
-}
-
-# Probe source: returns "codec_name,height" (e.g. "h264,1080" or "hevc,2160").
-# Timeout keeps startup snappy.
-probe_video_stream(){
-  local url="$1"
-  "${FFPROBE_CMD}" -v quiet -select_streams v:0 \
-    -show_entries stream=codec_name,height -of csv=p=0 \
-    -rw_timeout 5000000 -timeout 5000000 \
-    "$url" 2>/dev/null | head -1
-}
-
-# Rewrite for H.264 source: copy video, transcode audio to AAC (browsers can't
-# decode AC3/E-AC3 in HLS).  Audio transcoding is near-zero CPU.
-rewrite_hls_to_copy(){
-  local new_args=()
-  local i=0
-  while [[ $i -lt ${#ARGS[@]} ]]; do
-    local arg="${ARGS[$i]}"
-    case "$arg" in
-      -c:v)  new_args+=("-c:v" "copy"); i=$((i+2)); continue ;;
-      -c:a)  new_args+=("-c:a" "libfdk_aac" "-b:a" "192k" "-ac" "2"); i=$((i+2)); continue ;;
-      # Drop video-encode-only flags (not needed with -c:v copy)
-      -pix_fmt|-sc_threshold|-force_key_frames|-b:v|-preset|-tune|-profile:v|-level)
-        i=$((i+2)); continue ;;
-      # Drop original audio params (we set our own above)
-      -b:a|-ar|-af|-ac)
-        i=$((i+2)); continue ;;
-      *)  new_args+=("$arg") ;;
-    esac
-    i=$((i+1))
-  done
-  ARGS=("${new_args[@]}")
-}
-
-# Safety net for transcode-to-libx264 paths: when Snappier emits a barebones
-# transcode command (no -preset, no -vf scale), inject sane defaults so ffmpeg
-# can keep up with high-resolution sources.  Without this, cold-start cases
-# where Snappier hasn't yet identified the source codec produce a libx264
-# transcode at the default "medium" preset, which can't keep up with 4K HEVC
-# inputs — segments don't appear in time and the browser sees a manifest error.
-# scale=-2:'min(1080,ih)' caps height at 1080 without ever upscaling.
-ensure_transcode_safety_flags(){
-  local has_preset=0 has_scale=0 has_libx264=0
-  local i=0
-  while [[ $i -lt ${#ARGS[@]} ]]; do
-    [[ "${ARGS[$i]}" == "-preset" ]] && has_preset=1
-    [[ "${ARGS[$i]}" == "-vf" ]] && has_scale=1
-    [[ "${ARGS[$i]}" == "-c:v" && "${ARGS[$((i+1))]:-}" == "libx264" ]] && has_libx264=1
-    i=$((i+1))
-  done
-
-  [[ "$has_libx264" == "0" ]] && return 0
-  [[ "$has_preset" == "1" && "$has_scale" == "1" ]] && return 0
-
-  local new_args=()
-  i=0
-  while [[ $i -lt ${#ARGS[@]} ]]; do
-    local arg="${ARGS[$i]}"
-    local next="${ARGS[$((i+1))]:-}"
-    new_args+=("$arg")
-    if [[ "$arg" == "-c:v" && "$next" == "libx264" ]]; then
-      new_args+=("$next")
-      [[ "$has_preset" == "0" ]] && new_args+=("-preset" "ultrafast")
-      [[ "$has_scale" == "0" ]] && new_args+=("-vf" "scale=-2:'min(1080,ih)':flags=fast_bilinear")
-      i=$((i+2))
-      continue
-    fi
-    i=$((i+1))
-  done
-  ARGS=("${new_args[@]}")
-}
 
 # -------- [mackid1993/snappier-server] Live recordings keep trying --------
 # Snappier starts a live recording with -reconnect_delay_max 5. FFmpeg doubles its wait after every failed
@@ -360,39 +257,10 @@ main(){
     PREV_ARG="$a"
   done
 
-  # HLS live playback: probe source codec+height and decide copy vs transcode
-  if [[ "${HLS_OPTIMIZE_ENABLED}" == "1" ]] && is_hls_live_playback "${ARGS[@]}"; then
-    INPUT_URL="$(get_input_url)" || true
-    if [[ -n "${INPUT_URL}" ]]; then
-      PROBE_RESULT="$(probe_video_stream "${INPUT_URL}")" || true
-      SOURCE_CODEC="${PROBE_RESULT%%,*}"
-      SOURCE_HEIGHT="${PROBE_RESULT##*,}"
-      # If probe returned a single value (no comma), height is unknown
-      [[ "$SOURCE_CODEC" == "$SOURCE_HEIGHT" ]] && SOURCE_HEIGHT=0
-      log "HLS live playback — source codec: ${SOURCE_CODEC:-unknown}, height: ${SOURCE_HEIGHT:-unknown}"
-
-      case "${SOURCE_CODEC}" in
-        h264)
-          log "H.264 source — switching to -c copy (remux only)"
-          rewrite_hls_to_copy
-          ;;
-        "")
-          log "Probe failed — applying transcode safety flags as a precaution"
-          ensure_transcode_safety_flags
-          ;;
-        *)
-          log "Non-H.264 source (${SOURCE_CODEC} ${SOURCE_HEIGHT}p) — ensuring transcode safety flags"
-          ensure_transcode_safety_flags
-          ;;
-      esac
-      log "Final HLS args: ${ARGS[*]}"
-    fi
-  fi
-
   # [mackid1993/snappier-server] This image's FFmpeg is built without the
   # non-free libfdk_aac (an FFmpeg build with it may not be redistributed).
-  # When libfdk_aac is requested (by the HLS rewrite above or by Snappier
-  # itself) and this FFmpeg lacks it, use FFmpeg's native AAC encoder with
+  # When Snappier asks for libfdk_aac and this FFmpeg lacks it, use FFmpeg's
+  # native AAC encoder with
   # the same bitrate/channel arguments, dropping fdk-only options.
   if [[ " ${ARGS[*]} " == *" libfdk_aac "* ]]; then
     fdk_help="$("${FFMPEG_REAL}" -hide_banner -h encoder=libfdk_aac 2>/dev/null || true)"

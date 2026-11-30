@@ -65,8 +65,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      args:
-        USE_HOST_FFMPEG: "${USE_HOST_FFMPEG:-false}"
 
     env_file:
       - .env
@@ -75,45 +73,10 @@ services:
       # [mackid1993] Snappier Server build, installed at container start:
       #   stable (default), beta, or an exact release such as 2.0.6-15
       SNAPPIER_VERSION: "${SNAPPIER_VERSION:-stable}"
-      # [mackid1993] NVIDIA only; does nothing unless DOCKER_RUNTIME=nvidia
-      NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-all}"
-      NVIDIA_DRIVER_CAPABILITIES: "${NVIDIA_DRIVER_CAPABILITIES:-compute,video,utility}"
-
       TZ: "${TZ:-UTC}"
-      PORT: "8000"
-      SNAPPIER_DOMAIN: "${SNAPPIER_DOMAIN:-snappier.local}"
-      SNAPPIER_API_TOKEN: "${SNAPPIER_API_TOKEN:-}"
-
-      # EPG
-      ENABLE_EPG: "${ENABLE_EPG:-1}"
-      EPG_URLS_JSON: "${EPG_URLS_JSON:-}"
-      EPG_INTERVAL_HOURS: "${EPG_INTERVAL_HOURS:-6}"
-
-      # Recording / download
-      ENABLE_REMUX: "${ENABLE_REMUX:-0}"
-      USE_CURL_TO_DOWNLOAD: "${USE_CURL_TO_DOWNLOAD:-false}"
-      DOWNLOAD_SPEED_LIMIT_MBS: "${DOWNLOAD_SPEED_LIMIT_MBS:-0}"
-
-      # Catch-up extension
-      CATCHUP_EXTENSION_ENABLED: "${CATCHUP_EXTENSION_ENABLED:-1}"
-      CATCHUP_BUFFER_MINUTES: "${CATCHUP_BUFFER_MINUTES:-5}"
-
-      # [mackid1993] Recordings ride out an outage (see the README)
-      LIVE_RESTART_WAIT_MAX: "${LIVE_RESTART_WAIT_MAX:-30}"
-      LIVE_RECONNECT_DELAY_MAX: "${LIVE_RECONNECT_DELAY_MAX:-30}"
-
-      # Commercial detection on finished recordings (writes .edl sidecars).
-      # The image builds its own comskip; these point Snappier at it.
-      ENABLE_COMSKIP: "${ENABLE_COMSKIP:-false}"
-      COMSKIP_PATH: "${COMSKIP_PATH:-/usr/local/bin/comskip}"
-      COMSKIP_INI: "${COMSKIP_INI:-/usr/local/etc/comskip.ini}"
-
-      # Node.js heap (for large EPG merges)
-      PKG_NODE_OPTIONS: "--max-old-space-size=16384"
-      NODE_OPTIONS: "--max-old-space-size=16384"
-
-      # FFmpeg wrapper log
-      FFMPEG_WRAPPER_LOG: "/root/SnappierServer/logs/ffmpeg_wrapper.log"
+      # [mackid1993] Snappier's own settings (TV guide, remux, commercial
+      # detection, download limits) are set in its dashboard and kept in
+      # config.json. They are not passed in here.
 
     volumes:
       # [mackid1993] The whole data folder (config.json, PVR, epg, logs,

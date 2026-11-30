@@ -11,16 +11,12 @@
 #   2. FFmpeg is built without --enable-nonfree / libfdk_aac, which make an
 #      FFmpeg build unredistributable. FFmpeg's native AAC encoder is used.
 #
-# Build modes (unchanged from upstream):
-#   USE_HOST_FFMPEG=false (default) - builds FFmpeg from source (publishable image)
-#   USE_HOST_FFMPEG=true            - skips FFmpeg build (local dev, host-mounted)
+# [mackid1993] FFmpeg is always the one built here. Upstream's second build
+# mode, which took FFmpeg from the host, is not in this image.
 ########################################
-
-ARG USE_HOST_FFMPEG=false
 
 ########################################
 # Stage 1: Build FFmpeg and codec libraries from source
-# (BuildKit skips this entirely when USE_HOST_FFMPEG=true)
 ########################################
 FROM ubuntu:26.04 AS ffmpeg-build
 
@@ -222,9 +218,9 @@ ENV NVIDIA_VISIBLE_DEVICES=all \
     NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
 
 ########################################
-# Stage 3a: Built-in FFmpeg (published image)
+# Stage 3: The FFmpeg built in stage 1
 ########################################
-FROM runtime-base AS runtime-false
+FROM runtime-base AS runtime-ffmpeg
 
 # Upstream copies all of /usr/local (static libs and headers included); only
 # the programs and FFmpeg's data files are needed at runtime.
@@ -235,18 +231,9 @@ RUN mv /usr/local/bin/ffmpeg /usr/local/bin/ffmpeg.real \
  && ln -sf /usr/local/bin/ffprobe /usr/bin/ffprobe
 
 ########################################
-# Stage 3b: Host FFmpeg (local dev)
-########################################
-FROM runtime-base AS runtime-true
-
-RUN mkdir -p /usr/local/bin \
- && ln -sf /usr/local/bin/ffmpeg /usr/bin/ffmpeg \
- && ln -sf /usr/local/bin/ffprobe /usr/bin/ffprobe
-
-########################################
 # Stage 4: Final image
 ########################################
-FROM runtime-${USE_HOST_FFMPEG} AS final
+FROM runtime-ffmpeg AS final
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG BUILD_DATE
@@ -306,7 +293,7 @@ RUN mkdir -p /usr/share/doc/snappier-server \
       echo "(its Dockerfile shows how each component below was configured and patched)"; \
       echo; \
       printf '%-16s %-15s %s %s\n' "Component" "License" "Source" "Version"; \
-      cat /usr/local/share/snappier-server/SOURCES 2>/dev/null || echo "(FFmpeg from the host: USE_HOST_FFMPEG=true)"; \
+      cat /usr/local/share/snappier-server/SOURCES; \
       cat /tmp/SOURCES.comskip; \
     } > /usr/share/doc/snappier-server/SOURCES \
  && rm -f /tmp/SOURCES.comskip \
@@ -318,8 +305,13 @@ COPY snappier-select.sh /usr/local/bin/snappier-select.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/snappier-select.sh
 
 # Default environment variables (TZ intentionally unset, as upstream)
+# [mackid1993] COMSKIP_PATH and COMSKIP_INI point Snappier at this image's own
+# Comskip. They are the same for everyone, so they live here and not in the
+# compose files; set COMSKIP_INI in .env only to use a tuning file of your own.
 ENV PORT=8000 \
-    SNAPPIER_VERSION=stable
+    SNAPPIER_VERSION=stable \
+    COMSKIP_PATH=/usr/local/bin/comskip \
+    COMSKIP_INI=/usr/local/etc/comskip.ini
 
 EXPOSE 8000
 

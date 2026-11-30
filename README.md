@@ -75,8 +75,6 @@ own `.env`. Pick one:
 #
 # Pulls the pre-built multi-arch image from GHCR. To build locally instead,
 # run `docker compose build` from a clone of the repository.
-# Developers: docker-compose.host-ffmpeg.yml swaps in the host's FFmpeg
-# (see the README's Advanced section).
 ########################################
 
 services:
@@ -93,8 +91,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      args:
-        USE_HOST_FFMPEG: "${USE_HOST_FFMPEG:-false}"
 
     ports:
       # [mackid1993] On your network, so the Snappier IPTV app can reach it
@@ -107,45 +103,10 @@ services:
       # [mackid1993] Snappier Server build, installed at container start:
       #   stable (default), beta, or an exact release such as 2.0.6-15
       SNAPPIER_VERSION: "${SNAPPIER_VERSION:-stable}"
-      # [mackid1993] NVIDIA only; does nothing unless DOCKER_RUNTIME=nvidia
-      NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-all}"
-      NVIDIA_DRIVER_CAPABILITIES: "${NVIDIA_DRIVER_CAPABILITIES:-compute,video,utility}"
-
       TZ: "${TZ:-UTC}"
-      PORT: "8000"
-      SNAPPIER_DOMAIN: "${SNAPPIER_DOMAIN:-snappier.local}"
-      SNAPPIER_API_TOKEN: "${SNAPPIER_API_TOKEN:-}"
-
-      # EPG
-      ENABLE_EPG: "${ENABLE_EPG:-1}"
-      EPG_URLS_JSON: "${EPG_URLS_JSON:-}"
-      EPG_INTERVAL_HOURS: "${EPG_INTERVAL_HOURS:-6}"
-
-      # Recording / download
-      ENABLE_REMUX: "${ENABLE_REMUX:-0}"
-      USE_CURL_TO_DOWNLOAD: "${USE_CURL_TO_DOWNLOAD:-false}"
-      DOWNLOAD_SPEED_LIMIT_MBS: "${DOWNLOAD_SPEED_LIMIT_MBS:-0}"
-
-      # Catch-up extension
-      CATCHUP_EXTENSION_ENABLED: "${CATCHUP_EXTENSION_ENABLED:-1}"
-      CATCHUP_BUFFER_MINUTES: "${CATCHUP_BUFFER_MINUTES:-5}"
-
-      # [mackid1993] Recordings ride out an outage (see the README)
-      LIVE_RESTART_WAIT_MAX: "${LIVE_RESTART_WAIT_MAX:-30}"
-      LIVE_RECONNECT_DELAY_MAX: "${LIVE_RECONNECT_DELAY_MAX:-30}"
-
-      # Commercial detection on finished recordings (writes .edl sidecars).
-      # The image builds its own comskip; these point Snappier at it.
-      ENABLE_COMSKIP: "${ENABLE_COMSKIP:-false}"
-      COMSKIP_PATH: "${COMSKIP_PATH:-/usr/local/bin/comskip}"
-      COMSKIP_INI: "${COMSKIP_INI:-/usr/local/etc/comskip.ini}"
-
-      # Node.js heap (for large EPG merges)
-      PKG_NODE_OPTIONS: "--max-old-space-size=16384"
-      NODE_OPTIONS: "--max-old-space-size=16384"
-
-      # FFmpeg wrapper log
-      FFMPEG_WRAPPER_LOG: "/root/SnappierServer/logs/ffmpeg_wrapper.log"
+      # [mackid1993] Snappier's own settings (TV guide, remux, commercial
+      # detection, download limits) are set in its dashboard and kept in
+      # config.json. They are not passed in here.
 
     volumes:
       # [mackid1993] The whole data folder (config.json, PVR, epg, logs,
@@ -156,9 +117,6 @@ services:
       # and the server restart-loops.
       - ${DATA_DIR:-./data}:/root/SnappierServer
       - ${DATA_DIR:-./data}/certs:/opt/SnappierServer/certs:ro
-
-    extra_hosts:
-      - "${SNAPPIER_DOMAIN:-snappier.local}:127.0.0.1"
 
     healthcheck:
       test:
@@ -189,7 +147,7 @@ networks:
 # first boot; Snappier comes up with safe defaults.
 # ============================================================
 
-# ---------- Image / build ----------
+# ---------- Image ----------
 # Which pre-built image tag to pull from GHCR ("latest" for always-current).
 SNAPPIER_IMAGE_TAG=latest
 
@@ -209,11 +167,6 @@ SNAPPIER_VERSION=stable
 GPU_DEVICE=
 DOCKER_RUNTIME=
 
-# Build FFmpeg from source (false, default) vs mount from host (true, dev only).
-# Leave false for 99% of users. Published images ship with a static FFmpeg built
-# from source (x264/x265/vpx/opus).
-USE_HOST_FFMPEG=false
-
 # ---------- Core ----------
 # [mackid1993] Port for the web UI and the Snappier IPTV app, on your network
 # (the container always listens on 8000).
@@ -222,10 +175,6 @@ HOST_PORT=8000
 # IANA timezone. See: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones
 # Leave as UTC if unsure.
 TZ=UTC
-
-# Hostname Snappier advertises (used by TLS / HLS). Keep default unless you've
-# set up a reverse proxy with a real hostname.
-SNAPPIER_DOMAIN=snappier.local
 
 # API token. LEAVE BLANK — Snappier auto-generates one on first launch and
 # stores it in data/config.json. Find it in the Dashboard Settings or in
@@ -240,58 +189,31 @@ SNAPPIER_API_TOKEN=
 # against the directory containing docker-compose.yml.
 DATA_DIR=./data
 
-# ---------- EPG ----------
-ENABLE_EPG=1
-EPG_INTERVAL_HOURS=6
+# ---------- Snappier's own settings ----------
+# [mackid1993] The TV guide, remux to .mkv, commercial detection, the download
+# speed limit and the like are set in the dashboard (Settings) and saved in
+# config.json in the data folder. They are not set here.
 
-# Multi-provider EPG list as a single-line JSON array. Example:
-# EPG_URLS_JSON=[{"url":"https://example.com/xmltv.php?username=U&password=P","name":"Provider1","priority":1,"enabled":true,"tvGuide":true}]
-EPG_URLS_JSON=
-
-# ---------- Recording / download ----------
-# [mackid1993] Converts finished recordings from .ts to .mkv. Also switch on
-# "Enable Remux" in the dashboard (Settings > Downloads).
-ENABLE_REMUX=1
-DOWNLOAD_SPEED_LIMIT_MBS=0
-USE_CURL_TO_DOWNLOAD=false
-
-# Catch-up (timeshift) extension: add N minutes to every catch-up download so
-# the end of the show isn't clipped.
-CATCHUP_EXTENSION_ENABLED=1
-CATCHUP_BUFFER_MINUTES=5
-
-# ---------- Recordings and outages ----------
+# ---------- Optional: recordings and outages ----------
 # [mackid1993] When a channel drops during a recording, the recording waits
-# and carries on when the channel is back. It never gives up by itself; it
-# ends when the show ends. Most people should leave both of these alone.
-#
-# How often to check for the channel, in seconds, once it has been gone a
-# while. This is a pace, not a time limit: it checks after 1, 2, 4, 8 and 16
-# seconds first, then every this many seconds. Lower = back sooner after an
-# outage, and more requests to your provider while it lasts.
-LIVE_RESTART_WAIT_MAX=30
-#
-# How long FFmpeg itself keeps trying before it is started again (30 = about
-# 50 seconds). A drop shorter than that leaves no join in the recording.
-# 0 switches the whole feature off: recordings then end when their channel
-# drops, as Snappier records by default.
-LIVE_RECONNECT_DELAY_MAX=30
+# and carries on when the channel is back, until the show ends. The defaults
+# suit most people. To change one, remove the # (see "Recordings and outages"
+# in the README for what each number means).
+#LIVE_RESTART_WAIT_MAX=30
+#LIVE_RECONNECT_DELAY_MAX=30
+#LIVE_READ_TIMEOUT=30
 
-# ---------- Commercial detection (Comskip) ----------
-# Runs Comskip on finished recordings and writes a .edl sidecar marking
-# commercial breaks, which players use to skip them. Off by default: it is
-# CPU-heavy and takes minutes per recording.
-# The image builds its own Comskip — the paths below are where it lands, and
-# you only need to change them to supply your own binary or tuning file.
-ENABLE_COMSKIP=false
-COMSKIP_PATH=/usr/local/bin/comskip
-COMSKIP_INI=/usr/local/etc/comskip.ini
+# ---------- Optional: catch-up downloads ----------
+# Adds this many minutes to every catch-up download so the end of the show
+# isn't clipped. CATCHUP_EXTENSION_ENABLED=0 turns it off.
+#CATCHUP_EXTENSION_ENABLED=1
+#CATCHUP_BUFFER_MINUTES=5
 
-# ---------- HLS live-playback tuning ----------
-# Optimises dashboard HLS playback: switches H.264 sources to -c copy (zero CPU).
-# Non-H.264 sources keep Snappier's transcode args unchanged. Disable (0) if you
-# hit playback issues.
-HLS_OPTIMIZE_ENABLED=1
+# ---------- Optional: settings guard ----------
+# [mackid1993] The image keeps copies of config.json and puts the settings
+# back if they all vanish at once (see "Your files" in the README).
+# CONFIG_GUARD=0 turns that off.
+#CONFIG_GUARD=1
 ```
 
 </details>
@@ -306,7 +228,13 @@ HLS_OPTIMIZE_ENABLED=1
    you through adding your IPTV provider and connecting the Snappier IPTV
    app, which uses the same address.
 
-The settings most people change:
+4. In the dashboard's **Settings**, switch on what you want: **Enable EPG**
+   for the TV guide, **Enable Remux** to save recordings as `.mkv`, and
+   **Enable Commercial Skipping**. These are Snappier's own settings. They
+   are saved in `config.json` in the data folder and survive updates; they
+   are not set in `.env`.
+
+The settings most people change in `.env`:
 
 | Variable | Default | What it does |
 |---|---|---|
@@ -314,10 +242,7 @@ The settings most people change:
 | `HOST_PORT` | `8000` | Port for the dashboard and the app. |
 | `TZ` | `UTC` | Your timezone (for example `America/New_York`), used for recording times. |
 | `DATA_DIR` | `./data` | Where settings, the guide, logs and recordings are kept. See [Your files](#your-files). |
-| `ENABLE_COMSKIP` | `false` | `true` marks commercial breaks in finished recordings. See [Commercial detection](#commercial-detection). |
 | `GPU_DEVICE` / `DOCKER_RUNTIME` | empty | GPU acceleration. See [GPU acceleration](#gpu-acceleration). |
-| `ENABLE_REMUX` | `1` | Saves finished recordings as `.mkv` instead of `.ts`. Also switch on **Enable Remux** in the dashboard (Settings > Downloads). |
-| `EPG_URLS_JSON` | empty | Extra TV guide sources as JSON (example in `.env`). Most people add guides in the dashboard instead. |
 
 After changing `.env`, apply it with `docker compose up -d`.
 
@@ -473,8 +398,6 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
-      args:
-        USE_HOST_FFMPEG: "${USE_HOST_FFMPEG:-false}"
 
     env_file:
       - .env
@@ -483,45 +406,10 @@ services:
       # [mackid1993] Snappier Server build, installed at container start:
       #   stable (default), beta, or an exact release such as 2.0.6-15
       SNAPPIER_VERSION: "${SNAPPIER_VERSION:-stable}"
-      # [mackid1993] NVIDIA only; does nothing unless DOCKER_RUNTIME=nvidia
-      NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-all}"
-      NVIDIA_DRIVER_CAPABILITIES: "${NVIDIA_DRIVER_CAPABILITIES:-compute,video,utility}"
-
       TZ: "${TZ:-UTC}"
-      PORT: "8000"
-      SNAPPIER_DOMAIN: "${SNAPPIER_DOMAIN:-snappier.local}"
-      SNAPPIER_API_TOKEN: "${SNAPPIER_API_TOKEN:-}"
-
-      # EPG
-      ENABLE_EPG: "${ENABLE_EPG:-1}"
-      EPG_URLS_JSON: "${EPG_URLS_JSON:-}"
-      EPG_INTERVAL_HOURS: "${EPG_INTERVAL_HOURS:-6}"
-
-      # Recording / download
-      ENABLE_REMUX: "${ENABLE_REMUX:-0}"
-      USE_CURL_TO_DOWNLOAD: "${USE_CURL_TO_DOWNLOAD:-false}"
-      DOWNLOAD_SPEED_LIMIT_MBS: "${DOWNLOAD_SPEED_LIMIT_MBS:-0}"
-
-      # Catch-up extension
-      CATCHUP_EXTENSION_ENABLED: "${CATCHUP_EXTENSION_ENABLED:-1}"
-      CATCHUP_BUFFER_MINUTES: "${CATCHUP_BUFFER_MINUTES:-5}"
-
-      # [mackid1993] Recordings ride out an outage (see the README)
-      LIVE_RESTART_WAIT_MAX: "${LIVE_RESTART_WAIT_MAX:-30}"
-      LIVE_RECONNECT_DELAY_MAX: "${LIVE_RECONNECT_DELAY_MAX:-30}"
-
-      # Commercial detection on finished recordings (writes .edl sidecars).
-      # The image builds its own comskip; these point Snappier at it.
-      ENABLE_COMSKIP: "${ENABLE_COMSKIP:-false}"
-      COMSKIP_PATH: "${COMSKIP_PATH:-/usr/local/bin/comskip}"
-      COMSKIP_INI: "${COMSKIP_INI:-/usr/local/etc/comskip.ini}"
-
-      # Node.js heap (for large EPG merges)
-      PKG_NODE_OPTIONS: "--max-old-space-size=16384"
-      NODE_OPTIONS: "--max-old-space-size=16384"
-
-      # FFmpeg wrapper log
-      FFMPEG_WRAPPER_LOG: "/root/SnappierServer/logs/ffmpeg_wrapper.log"
+      # [mackid1993] Snappier's own settings (TV guide, remux, commercial
+      # detection, download limits) are set in its dashboard and kept in
+      # config.json. They are not passed in here.
 
     volumes:
       # [mackid1993] The whole data folder (config.json, PVR, epg, logs,
@@ -563,7 +451,7 @@ networks:
 # defaults.
 # ============================================================
 
-# ---------- Image / build ----------
+# ---------- Image ----------
 # Which pre-built image tag to pull from GHCR ("latest" for always-current).
 SNAPPIER_IMAGE_TAG=latest
 
@@ -583,11 +471,6 @@ SNAPPIER_VERSION=stable
 GPU_DEVICE=
 DOCKER_RUNTIME=
 
-# Build FFmpeg from source (false, default) vs mount from host (true, dev only).
-# Leave false for 99% of users. Published images ship with a static FFmpeg built
-# from source (x264/x265/vpx/opus).
-USE_HOST_FFMPEG=false
-
 # ---------- Core ----------
 # [mackid1993] Port for the web UI and the Snappier IPTV app, on your network
 # (the container always listens on 8000).
@@ -604,10 +487,6 @@ PUBLIC_BASE_URL=
 # Leave as UTC if unsure.
 TZ=UTC
 
-# Hostname Snappier advertises (used by TLS / HLS). Keep default unless you've
-# set up a reverse proxy with a real hostname.
-SNAPPIER_DOMAIN=snappier.local
-
 # API token. LEAVE BLANK — Snappier auto-generates one on first launch and
 # stores it in data/config.json. Find it in the Dashboard Settings or in
 # config.json after the container starts.
@@ -621,58 +500,31 @@ SNAPPIER_API_TOKEN=
 # against the directory containing docker-compose.yml.
 DATA_DIR=./data
 
-# ---------- EPG ----------
-ENABLE_EPG=1
-EPG_INTERVAL_HOURS=6
+# ---------- Snappier's own settings ----------
+# [mackid1993] The TV guide, remux to .mkv, commercial detection, the download
+# speed limit and the like are set in the dashboard (Settings) and saved in
+# config.json in the data folder. They are not set here.
 
-# Multi-provider EPG list as a single-line JSON array. Example:
-# EPG_URLS_JSON=[{"url":"https://example.com/xmltv.php?username=U&password=P","name":"Provider1","priority":1,"enabled":true,"tvGuide":true}]
-EPG_URLS_JSON=
-
-# ---------- Recording / download ----------
-# [mackid1993] Converts finished recordings from .ts to .mkv. Also switch on
-# "Enable Remux" in the dashboard (Settings > Downloads).
-ENABLE_REMUX=1
-DOWNLOAD_SPEED_LIMIT_MBS=0
-USE_CURL_TO_DOWNLOAD=false
-
-# Catch-up (timeshift) extension: add N minutes to every catch-up download so
-# the end of the show isn't clipped.
-CATCHUP_EXTENSION_ENABLED=1
-CATCHUP_BUFFER_MINUTES=5
-
-# ---------- Recordings and outages ----------
+# ---------- Optional: recordings and outages ----------
 # [mackid1993] When a channel drops during a recording, the recording waits
-# and carries on when the channel is back. It never gives up by itself; it
-# ends when the show ends. Most people should leave both of these alone.
-#
-# How often to check for the channel, in seconds, once it has been gone a
-# while. This is a pace, not a time limit: it checks after 1, 2, 4, 8 and 16
-# seconds first, then every this many seconds. Lower = back sooner after an
-# outage, and more requests to your provider while it lasts.
-LIVE_RESTART_WAIT_MAX=30
-#
-# How long FFmpeg itself keeps trying before it is started again (30 = about
-# 50 seconds). A drop shorter than that leaves no join in the recording.
-# 0 switches the whole feature off: recordings then end when their channel
-# drops, as Snappier records by default.
-LIVE_RECONNECT_DELAY_MAX=30
+# and carries on when the channel is back, until the show ends. The defaults
+# suit most people. To change one, remove the # (see "Recordings and outages"
+# in the README for what each number means).
+#LIVE_RESTART_WAIT_MAX=30
+#LIVE_RECONNECT_DELAY_MAX=30
+#LIVE_READ_TIMEOUT=30
 
-# ---------- Commercial detection (Comskip) ----------
-# Runs Comskip on finished recordings and writes a .edl sidecar marking
-# commercial breaks, which players use to skip them. Off by default: it is
-# CPU-heavy and takes minutes per recording.
-# The image builds its own Comskip — the paths below are where it lands, and
-# you only need to change them to supply your own binary or tuning file.
-ENABLE_COMSKIP=false
-COMSKIP_PATH=/usr/local/bin/comskip
-COMSKIP_INI=/usr/local/etc/comskip.ini
+# ---------- Optional: catch-up downloads ----------
+# Adds this many minutes to every catch-up download so the end of the show
+# isn't clipped. CATCHUP_EXTENSION_ENABLED=0 turns it off.
+#CATCHUP_EXTENSION_ENABLED=1
+#CATCHUP_BUFFER_MINUTES=5
 
-# ---------- HLS live-playback tuning ----------
-# Optimises dashboard HLS playback: switches H.264 sources to -c copy (zero CPU).
-# Non-H.264 sources keep Snappier's transcode args unchanged. Disable (0) if you
-# hit playback issues.
-HLS_OPTIMIZE_ENABLED=1
+# ---------- Optional: settings guard ----------
+# [mackid1993] The image keeps copies of config.json and puts the settings
+# back if they all vanish at once (see "Your files" in the README).
+# CONFIG_GUARD=0 turns that off.
+#CONFIG_GUARD=1
 
 # ============================================================
 # VPN (gluetun)
@@ -807,11 +659,13 @@ grep -a "comskip-wrapper" data/logs/server.log | tail -3
 
 ## Commercial detection
 
-With `ENABLE_COMSKIP=true`, Comskip runs on each finished recording and writes
-a `.edl` file next to it marking the commercial breaks, which players use to
-skip them. It takes a few minutes per recording; use a GPU to take most of
-the load off the CPU. `COMSKIP_INI` points at its tuning file if you want to
-supply your own.
+With **Enable Commercial Skipping** switched on in the dashboard's Settings,
+Comskip runs on each finished recording and writes a `.edl` file next to it
+marking the commercial breaks, which players use to skip them. It takes a few
+minutes per recording; use a GPU to take most of the load off the CPU. The
+image has its own Comskip and tuning file. To use a tuning file of your own,
+put it in the data folder and set `COMSKIP_INI` in `.env` to its path inside
+the container (the data folder is `/root/SnappierServer` there).
 
 Snappier Server starts the scan when a recording ends and does not start it
 again after a restart. If the container is stopped in the middle of a scan,
@@ -841,7 +695,9 @@ This covers the channel going away while the container keeps running. A
 restart of the container itself in the middle of a recording is handled by
 Snappier Server, which takes the recording up again when it is back.
 
-Two settings in `.env` tune it. Most people should leave both alone.
+Three settings tune it. They are optional lines in `.env`, commented out with
+their defaults; remove the `#` to change one. Most people should leave them
+alone.
 
 **`LIVE_RESTART_WAIT_MAX`** (default `30`): how often, in seconds, to check
 for the channel once it has been gone a while. It is a pace, not a time
@@ -936,8 +792,9 @@ docker logs snappier-server 2>&1 | grep snappier-select
 <details>
 <summary>Commercial detection uses a lot of CPU</summary>
 
-Pass in a GPU (see [GPU acceleration](#gpu-acceleration)), or set
-`ENABLE_COMSKIP=false` if you don't skip commercials.
+Pass in a GPU (see [GPU acceleration](#gpu-acceleration)), or switch
+**Enable Commercial Skipping** off in the dashboard's Settings if you don't
+skip commercials.
 
 </details>
 
@@ -972,21 +829,6 @@ docker compose up -d
 
 The FFmpeg stage compiles the pinned version (9.0.1); pass
 `--build-arg FFMPEG_VERSION=latest` for the newest stable FFmpeg.
-
-</details>
-
-<details>
-<summary>Use the host's FFmpeg instead of the built-in one</summary>
-
-Only for a vendor-patched FFmpeg; the built-in one is fully featured and
-GPU-enabled. Run from a clone of the repository (the overlay mounts its
-wrapper scripts), x86-64 hosts only:
-
-```bash
-docker compose -f docker-compose.yml -f docker-compose.host-ffmpeg.yml up -d
-# or, with the VPN setup:
-docker compose -f docker-compose.vpn.yml -f docker-compose.host-ffmpeg.yml up -d
-```
 
 </details>
 
@@ -1035,7 +877,9 @@ services:
       - ./data/certs:/opt/SnappierServer/certs:ro
 ```
 
-Your settings and every other variable stay as they are. For a GPU, add
+Your settings stay as they are. The original's guide, remux and commercial
+detection variables are not read by this image: those are Snappier's own
+settings, so check them once in the dashboard's Settings. For a GPU, add
 the lines from [GPU acceleration](#gpu-acceleration).
 
 ### What changed from the original, file by file
@@ -1063,11 +907,21 @@ the lines from [GPU acceleration](#gpu-acceleration).
 - **`entrypoint.sh`:** a `config.json` that cannot be read is left untouched
   instead of being replaced by a file holding only the API token, and the
   token is written through a temporary file.
+- **`entrypoint.sh`:** the TV guide, guide interval, guide sources and remux
+  switches are no longer passed to the server at start. They are Snappier's
+  own settings, set in its dashboard; passed in at every start, they
+  overwrote what the dashboard had saved.
 - **`ffmpeg-wrapper.sh`:** uses FFmpeg's built-in AAC encoder where
   `libfdk_aac` is requested, at the same bitrate and channel count.
 - **`ffmpeg-wrapper.sh`:** a recording of a live channel keeps going when its
   channel drops, until the show ends
   ([Recordings and outages](#recordings-and-outages)).
+- **`ffmpeg-wrapper.sh`:** the rewrite of the server's FFmpeg arguments for
+  live playback in the dashboard (`HLS_OPTIMIZE_ENABLED`) is removed; the
+  server's own arguments are used as they are.
+- **Host FFmpeg mode removed:** `docker-compose.host-ffmpeg.yml`,
+  `ffmpeg-host-shim.sh`, `ffprobe-wrapper.sh` and the `USE_HOST_FFMPEG` build
+  argument. The image always uses the FFmpeg it builds.
 - **`scripts/comskip-wrapper.sh`:** decodes on an Intel or NVIDIA GPU when one
   is present, with a CPU retry.
 - **`scripts/comskip_resume.sh`** (new): runs again the commercial scans a
@@ -1079,16 +933,22 @@ the lines from [GPU acceleration](#gpu-acceleration).
   `.env` instead of an overlay on the base file; the image
   name, `SNAPPIER_VERSION`, one mount for the whole data folder instead of
   per-folder mounts, the GPU lines, port `8000` on your network and
-  `PUBLIC_BASE_URL`; the two outage settings (`LIVE_RESTART_WAIT_MAX`,
-  `LIVE_RECONNECT_DELAY_MAX`); the notification, Pushover, health watcher
-  and `ALLOW_HTTP_HOSTS` settings and the unused `SNAPPIER_SERVER_VERSION`
-  build argument are removed.
+  `PUBLIC_BASE_URL`; the outage settings as optional lines; the notification,
+  Pushover, health watcher and `ALLOW_HTTP_HOSTS` settings and the unused
+  `SNAPPIER_SERVER_VERSION` build argument are removed. Settings that
+  Snappier's dashboard has are no longer variables: `ENABLE_EPG`,
+  `EPG_INTERVAL_HOURS`, `EPG_URLS_JSON`, `ENABLE_REMUX`, `ENABLE_COMSKIP`,
+  `DOWNLOAD_SPEED_LIMIT_MBS` and `USE_CURL_TO_DOWNLOAD`. `SNAPPIER_DOMAIN`,
+  which nothing read, is removed, and `COMSKIP_PATH`, `COMSKIP_INI` and the
+  Node.js memory options are set inside the image.
 - **Workflows** (new): the monthly and manual multi-arch build, and a weekly
   keepalive commit so the schedule stays enabled.
 
 Changed and added lines in his files are marked `[mackid1993]`. Apart from
-those, and the notification parts taken out of `entrypoint.sh` and the
-Dockerfile, what remains of his files is as he wrote it.
+those, and the parts taken out (notifications, the settings switches in
+`entrypoint.sh`, the dashboard playback rewrite in `ffmpeg-wrapper.sh` and
+the host FFmpeg mode in the Dockerfile), what remains of his files is as he
+wrote it.
 
 ## License
 
