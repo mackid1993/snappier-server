@@ -46,14 +46,6 @@ mkdir -p "${RECORDINGS_DIR}" "${MOVIES_DIR}" "${SERIES_DIR}" || true
 # Persist API token into config.json
 # -----------------------------
 CONFIG_FILE="/root/SnappierServer/config.json"
-# >>> config guard (scripts/remove-config-guard.sh takes these lines out)
-# [mackid1993] Before anything reads config.json: if it is empty, unreadable, or has lost every provider,
-# playlist login, guide source and media server at once, put it back from the newest copy the config guard
-# kept (config-backups/ in the data folder). A file that is not there at all is left alone.
-if [[ -f /opt/scripts/config_guard.py ]]; then
-  python3 /opt/scripts/config_guard.py --once 2>&1 | while IFS= read -r line; do log "${line}"; done || true
-fi
-# <<< config guard
 if [[ ! -f "${CONFIG_FILE}" ]]; then
   echo '{}' > "${CONFIG_FILE}"
 fi
@@ -111,13 +103,6 @@ start_helpers () {
     ( exec python3 -u /opt/scripts/metadata_fixer.py >>"${LOG_ROOT}/metadata_fixer.log" 2>&1 ) & echo $! > /tmp/metadata_fixer.pid
   fi
 
-  # >>> config guard (scripts/remove-config-guard.sh takes these lines out)
-  # [mackid1993] config_guard.py — keeps copies of config.json and puts the settings back if they all vanish
-  if [[ -f /opt/scripts/config_guard.py ]]; then
-    log "Starting config_guard ..."
-    ( exec python3 -u /opt/scripts/config_guard.py >>"${LOG_ROOT}/config_guard.log" 2>&1 ) &
-  fi
-  # <<< config guard
 
   # [mackid1993] comskip_resume.sh — finishes commercial scans a container stop cut short
   if [[ -x /opt/scripts/comskip_resume.sh ]]; then

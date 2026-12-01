@@ -256,17 +256,6 @@ data/
 
 Back up `config.json` and `PVR/` to keep your setup and recording rules.
 
-<!-- config-guard:start -->
-The image also keeps its own copies of `config.json`. Each time the file
-changes and still holds a provider, playlist login, guide source or media
-server, a copy goes to `config-backups/` in the data folder (the newest five
-are kept). If every one of those lists is emptied in a single change, or the
-file is empty or unreadable when the container starts, the file is put back
-from the newest copy within a few seconds and the server takes the settings
-up again without a restart; the emptied file is kept beside the copies and
-`logs/config_guard.log` says what was done. Removing things one list at a
-time is left alone, and so is a `config.json` you delete to start over.
-<!-- config-guard:end -->
 
 **API token.** Snappier creates one on first start and logs where to find it
 (`docker logs snappier-server | grep -i token`): in the dashboard's
@@ -860,12 +849,6 @@ the lines from [GPU acceleration](#gpu-acceleration).
   is present, with a CPU retry.
 - **`scripts/comskip_resume.sh`** (new): runs again the commercial scans a
   container stop cut short.
-<!-- config-guard:start -->
-- **`scripts/config_guard.py`** (new): keeps copies of `config.json` and puts
-  the settings back if they all vanish at once ([Your files](#your-files)).
-  It is a stopgap; `scripts/remove-config-guard.sh` takes it out of the
-  repository when it is no longer needed.
-<!-- config-guard:end -->
 - **`docker-compose.yml`, `docker-compose.vpn.yml`, `example.env`,
   `example.vpn.env`:** the VPN setup is a complete compose file with its own
   `.env` instead of an overlay on the base file; the image
