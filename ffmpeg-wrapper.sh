@@ -33,21 +33,8 @@ log(){
   fi
 }
 
-# Picture comparisons (see main): one at a time, on this many threads.
-COMPARE_SLOT_DIR=/tmp/ffmpeg-compare-slot
-COMPARE_THREADS=2
-
 # -------- Helpers --------
 is_http_like(){ [[ "$1" == http://* || "$1" == https://* ]]; }
-# A decode of a local file into raw frames on stdout: Snappier's picture comparison.
-is_picture_comparison(){
-  local prev="" raw=0 a
-  for a in "$@"; do
-    [[ "$prev" == "-f" && "$a" == "rawvideo" ]] && raw=1
-    prev="$a"
-  done
-  [[ "$raw" == "1" && ( "$prev" == "pipe:1" || "$prev" == "-" ) ]]
-}
 is_progress_flag(){ [[ "$1" == "-progress" || "$1" == "--progress" ]]; }
 
 # -------- [mackid1993/snappier-server] Live recordings keep trying --------
@@ -462,31 +449,6 @@ main(){
   # [mackid1993/snappier-server] A recording of a live channel keeps trying when its channel drops
   if [[ "${IS_CATCHUP}" == "0" && "${LIVE_RECONNECT_DELAY_MAX}" != "0" ]] && is_live_recording "${ARGS[@]}"; then
     extend_live_reconnect
-  fi
-
-  # [mackid1993/snappier-server] Picture comparisons one at a time, on two threads, at low priority.
-  # After a catch-up copy is fetched, Snappier decodes a minute or two of every recorded part and of
-  # the copy to compare them (raw grey frames written to its pipe). Each of those decodes used every
-  # core, two ran at once, and a recording in 25 parts kept the host near full load for minutes. The
-  # frames produced are the same; they only take a little longer.
-  if [[ "${SAW_NET_INPUT}" == "0" ]] && is_picture_comparison "${ARGS[@]}"; then
-    mkdir -p "${COMPARE_SLOT_DIR}"
-    exec 9>"${COMPARE_SLOT_DIR}/1"
-    flock 9
-    renice -n 10 -p $$ >/dev/null 2>&1 || true
-    ionice -c 3 -p $$ >/dev/null 2>&1 || true
-    local -a limited=()
-    local done_threads=0 a
-    for a in "${ARGS[@]}"; do
-      if [[ "$a" == "-i" && "$done_threads" == "0" ]]; then
-        limited+=(-threads "${COMPARE_THREADS}"); done_threads=1
-      fi
-      limited+=("$a")
-    done
-    log "Executing (picture comparison, ${COMPARE_THREADS} threads, low priority): ${FFMPEG_REAL} ${limited[*]}"
-    rc=0
-    "${FFMPEG_REAL}" "${limited[@]}" || rc=$?
-    exit $rc
   fi
 
   # Run ffmpeg as child process (not exec) so wrapper stays alive

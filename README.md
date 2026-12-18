@@ -37,19 +37,10 @@ This image runs Snappier Server in Docker on Intel/AMD (`amd64`) and ARM
   See [Recordings and outages](#recordings-and-outages).
 - **Commercial scans are finished after a restart.** A Comskip scan that a
   container stop cut short is run again at the next start.
-- **At most two commercial scans at a time.** Further scans wait their turn,
-  and scans run at low CPU and disk priority, so a burst of finished
-  recordings never starves live TV or the host.
-- **Picture comparisons one at a time.** After a short recording is fetched
-  again from catch-up, Snappier compares each recorded part with the copy.
-  Those decodes run one at a time on two threads at low priority, so they
-  cannot load the whole host. The catch-up download itself runs at full speed.
-- **Catch-up recovery is not stopped by an empty catch-up list.** Some Xtream
-  servers answer a channel's catch-up list with no entries at all even though
-  the channel has catch-up. Snappier then gave up on every short recording
-  without asking for it. In this image an empty list is treated as unknown:
-  the show is asked for from catch-up anyway, and the provider's answer
-  decides. A list with entries is never changed.
+- **Comskip on a set number of threads.** Each commercial scan decodes on
+  `COMSKIP_THREADS` threads (4 unless you change it), so a scan finishes
+  quickly without taking over the host. See
+  [Commercial detection](#commercial-detection).
 - **A redistributable FFmpeg** (no non-free components) and a smaller image.
 - **Monthly rebuilds** on the 1st with a fresh Ubuntu base and current
   packages, so security fixes arrive on their own. Pull `latest` to get them.
@@ -586,6 +577,12 @@ minutes per recording; use a GPU to take most of the load off the CPU. The
 image has its own Comskip and tuning file. To use a tuning file of your own,
 put it in the data folder and set `COMSKIP_INI` in `.env` to its path inside
 the container (the data folder is `/root/SnappierServer` there).
+
+Each scan decodes on 4 threads. To change that, set `COMSKIP_THREADS` in
+`.env` (for example `COMSKIP_THREADS=8` for a faster scan on a large CPU, or
+`2` on a small one; `0` leaves it to Comskip) and recreate the container. It
+applies on the GPU as well: with a GPU passed in, the threads feed the GPU
+decoder.
 
 Snappier Server starts the scan when a recording ends and does not start it
 again after a restart. If the container is stopped in the middle of a scan,

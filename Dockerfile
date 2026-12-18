@@ -262,7 +262,7 @@ RUN mkdir -p /opt/SnappierServer \
  && echo '{}' > /opt/SnappierServer/config.json
 
 # Helper scripts
-COPY scripts/metadata_fixer.py scripts/xtream_cache.py scripts/comskip_resume.sh scripts/catchup_list.js /opt/scripts/
+COPY scripts/metadata_fixer.py scripts/xtream_cache.py scripts/comskip_resume.sh /opt/scripts/
 RUN chmod +x /opt/scripts/comskip_resume.sh
 
 # FFmpeg wrapper (becomes /usr/local/bin/ffmpeg, calls ffmpeg.real under the hood)
@@ -281,17 +281,11 @@ COPY comskip.ini /usr/local/etc/comskip.ini
 RUN chmod +x /usr/local/bin/comskip /usr/local/bin/comskip.real \
  && ldd /usr/local/bin/comskip.real \
  && ! ldd /usr/local/bin/comskip.real | grep -q 'not found'
-# [mackid1993] The build fails if the wrapper ever lets more than two Comskip
-# scans run at once again (see tests/comskip-wrapper.test.sh).
+# [mackid1993] The build fails if the Comskip wrapper stops passing its thread
+# count or GPU options (see tests/comskip-wrapper.test.sh).
 COPY tests/comskip-wrapper.test.sh /tmp/comskip-wrapper.test.sh
 RUN bash /tmp/comskip-wrapper.test.sh /usr/local/bin/comskip \
  && rm -f /tmp/comskip-wrapper.test.sh
-# [mackid1993] The build also fails if the FFmpeg wrapper ever runs more than one picture
-# comparison at a time, drops their thread cap, or slows catch-up downloads
-# (see tests/ffmpeg-compare.test.sh).
-COPY tests/ffmpeg-compare.test.sh /tmp/ffmpeg-compare.test.sh
-RUN bash /tmp/ffmpeg-compare.test.sh /usr/local/bin/ffmpeg \
- && rm -f /tmp/ffmpeg-compare.test.sh
 
 # [mackid1993] The source record for this image (see NOTICE): every component
 # compiled into it, with its license, repository and exact commit or release.
@@ -319,9 +313,12 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/snappier-select.sh
 # [mackid1993] COMSKIP_PATH and COMSKIP_INI point Snappier at this image's own
 # Comskip. They are the same for everyone, so they live here and not in the
 # compose files; set COMSKIP_INI in .env only to use a tuning file of your own.
+# COMSKIP_THREADS is the number of threads each Comskip scan decodes with;
+# set it in .env to change it (0 leaves it to Comskip).
 ENV SNAPPIER_VERSION=stable \
     COMSKIP_PATH=/usr/local/bin/comskip \
-    COMSKIP_INI=/usr/local/etc/comskip.ini
+    COMSKIP_INI=/usr/local/etc/comskip.ini \
+    COMSKIP_THREADS=4
 
 EXPOSE 8000
 
