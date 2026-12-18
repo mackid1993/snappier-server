@@ -262,7 +262,7 @@ RUN mkdir -p /opt/SnappierServer \
  && echo '{}' > /opt/SnappierServer/config.json
 
 # Helper scripts
-COPY scripts/metadata_fixer.py scripts/xtream_cache.py scripts/comskip_resume.sh /opt/scripts/
+COPY scripts/metadata_fixer.py scripts/xtream_cache.py scripts/comskip_resume.sh scripts/catchup_list.js /opt/scripts/
 RUN chmod +x /opt/scripts/comskip_resume.sh
 
 # FFmpeg wrapper (becomes /usr/local/bin/ffmpeg, calls ffmpeg.real under the hood)
@@ -286,6 +286,12 @@ RUN chmod +x /usr/local/bin/comskip /usr/local/bin/comskip.real \
 COPY tests/comskip-wrapper.test.sh /tmp/comskip-wrapper.test.sh
 RUN bash /tmp/comskip-wrapper.test.sh /usr/local/bin/comskip \
  && rm -f /tmp/comskip-wrapper.test.sh
+# [mackid1993] The build also fails if the FFmpeg wrapper ever runs more than one picture
+# comparison at a time, drops their thread cap, or slows catch-up downloads
+# (see tests/ffmpeg-compare.test.sh).
+COPY tests/ffmpeg-compare.test.sh /tmp/ffmpeg-compare.test.sh
+RUN bash /tmp/ffmpeg-compare.test.sh /usr/local/bin/ffmpeg \
+ && rm -f /tmp/ffmpeg-compare.test.sh
 
 # [mackid1993] The source record for this image (see NOTICE): every component
 # compiled into it, with its license, repository and exact commit or release.

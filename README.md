@@ -40,6 +40,16 @@ This image runs Snappier Server in Docker on Intel/AMD (`amd64`) and ARM
 - **At most two commercial scans at a time.** Further scans wait their turn,
   and scans run at low CPU and disk priority, so a burst of finished
   recordings never starves live TV or the host.
+- **Picture comparisons one at a time.** After a short recording is fetched
+  again from catch-up, Snappier compares each recorded part with the copy.
+  Those decodes run one at a time on two threads at low priority, so they
+  cannot load the whole host. The catch-up download itself runs at full speed.
+- **Catch-up recovery is not stopped by an empty catch-up list.** Some Xtream
+  servers answer a channel's catch-up list with no entries at all even though
+  the channel has catch-up. Snappier then gave up on every short recording
+  without asking for it. In this image an empty list is treated as unknown:
+  the show is asked for from catch-up anyway, and the provider's answer
+  decides. A list with entries is never changed.
 - **A redistributable FFmpeg** (no non-free components) and a smaller image.
 - **Monthly rebuilds** on the 1st with a fresh Ubuntu base and current
   packages, so security fixes arrive on their own. Pull `latest` to get them.

@@ -195,4 +195,16 @@ cd /opt/SnappierServer
 FILTER_PIPE="/tmp/snappier_stdout"
 mkfifo "$FILTER_PIPE" 2>/dev/null || true
 grep --line-buffered -vE 'GET /serverStats |^\[Xtream\] (Fetching from:|Loaded .* categories|Mapped .* channel URLs)' < "$FILTER_PIPE" &
+# [mackid1993] Catch-up recovery: run the server with /opt/scripts/catchup_list.js loaded
+# inside it (see that file), so an empty catch-up list from the provider no longer stops a
+# short recording from being fetched from catch-up. Checked first; if the check fails
+# (a server build without that function), the server starts as before.
+CATCHUP_LIST="/opt/scripts/catchup_list.js"
+SNAPPIER_REAL="$(readlink -f "${SNAPPIER_BIN}")"
+if [[ -f "${CATCHUP_LIST}" ]] && CATCHUP_LIST_SELFTEST=1 PKG_EXECPATH="${SNAPPIER_REAL}" \
+     timeout 60 "${SNAPPIER_REAL}" "${CATCHUP_LIST}" >/dev/null 2>&1; then
+  export PKG_EXECPATH="${SNAPPIER_REAL}"
+  exec "${SNAPPIER_REAL}" "${CATCHUP_LIST}" "${ARGS[@]}" > "$FILTER_PIPE" 2>&1
+fi
+log "catch-up list check failed; starting the server without it"
 exec "${SNAPPIER_BIN}" "${ARGS[@]}" > "$FILTER_PIPE" 2>&1
