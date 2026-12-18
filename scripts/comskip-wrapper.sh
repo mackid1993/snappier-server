@@ -55,20 +55,51 @@ case " $* " in
   *) GPU_ARGS="$(gpu_args)" ;;
 esac
 
+# [mackid1993/snappier-server] At most two Comskip scans at a time. The server
+# starts one scan per recording file the moment it finishes, and a recording
+# that rode out many provider drops ends as dozens of part files, so dozens of
+# scans used to start at once and starve live playback and the host. Every
+# extra call waits here for a free slot (a flock on a slot file, released
+# automatically when the scan exits, even if it crashes), and scans run at low
+# CPU and idle I/O priority so live streams and recordings always come first.
+SLOTS=2
+SLOT_DIR=/tmp/comskip-slots
+mkdir -p "$SLOT_DIR"
+acquire_slot() {
+  local i said=0
+  while :; do
+    for ((i = 1; i <= SLOTS; i++)); do
+      exec 9>"$SLOT_DIR/$i"
+      if flock -n 9; then return 0; fi
+      exec 9>&-
+    done
+    if [[ $said -eq 0 ]]; then
+      echo "[comskip-wrapper] $SLOTS scans already running, waiting for a free slot"
+      said=1
+    fi
+    sleep 5
+  done
+}
+acquire_slot
+
+PRIO=(nice -n 10)
+ionice -c 3 true 2>/dev/null && PRIO+=(ionice -c 3)
+
 rc=0
 if [[ -n "$GPU_ARGS" ]]; then
   echo "[comskip-wrapper] decoding on the GPU ($GPU_ARGS)"
   # shellcheck disable=SC2086
-  "$COMSKIP_REAL" $GPU_ARGS "$@"
+  "${PRIO[@]}" "$COMSKIP_REAL" $GPU_ARGS "$@"
   rc=$?
   if [[ $rc -gt 1 ]]; then
     echo "[comskip-wrapper] GPU run failed (exit $rc), repeating on the CPU"
-    "$COMSKIP_REAL" "$@"
+    "${PRIO[@]}" "$COMSKIP_REAL" "$@"
     rc=$?
   fi
 else
-  "$COMSKIP_REAL" "$@"
+  "${PRIO[@]}" "$COMSKIP_REAL" "$@"
   rc=$?
 fi
+exec 9>&-
 recover_orphans
 exit $rc

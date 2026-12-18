@@ -281,6 +281,11 @@ COPY comskip.ini /usr/local/etc/comskip.ini
 RUN chmod +x /usr/local/bin/comskip /usr/local/bin/comskip.real \
  && ldd /usr/local/bin/comskip.real \
  && ! ldd /usr/local/bin/comskip.real | grep -q 'not found'
+# [mackid1993] The build fails if the wrapper ever lets more than two Comskip
+# scans run at once again (see tests/comskip-wrapper.test.sh).
+COPY tests/comskip-wrapper.test.sh /tmp/comskip-wrapper.test.sh
+RUN bash /tmp/comskip-wrapper.test.sh /usr/local/bin/comskip \
+ && rm -f /tmp/comskip-wrapper.test.sh
 
 # [mackid1993] The source record for this image (see NOTICE): every component
 # compiled into it, with its license, repository and exact commit or release.

@@ -37,6 +37,9 @@ This image runs Snappier Server in Docker on Intel/AMD (`amd64`) and ARM
   See [Recordings and outages](#recordings-and-outages).
 - **Commercial scans are finished after a restart.** A Comskip scan that a
   container stop cut short is run again at the next start.
+- **At most two commercial scans at a time.** Further scans wait their turn,
+  and scans run at low CPU and disk priority, so a burst of finished
+  recordings never starves live TV or the host.
 - **A redistributable FFmpeg** (no non-free components) and a smaller image.
 - **Monthly rebuilds** on the 1st with a fresh Ubuntu base and current
   packages, so security fixes arrive on their own. Pull `latest` to get them.
