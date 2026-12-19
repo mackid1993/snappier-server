@@ -21,16 +21,18 @@
 FROM ubuntu:26.04 AS ffmpeg-build
 
 ARG DEBIAN_FRONTEND=noninteractive
-# Same pin as upstream: 9.0.1 is the version ffmpeg-wrapper.sh is tested against.
-# Setting FFMPEG_VERSION=latest resolves the newest stable tarball.
-ARG FFMPEG_VERSION=9.0.1
+# [mackid1993] The newest FFmpeg release is built every time (security fixes);
+# FFMPEG_VERSION=<x.y.z> builds that release instead.
+ARG FFMPEG_VERSION=latest
 
 # Upstream's build packages, plus the static libraries current Ubuntu 26.04
 # OpenSSL needs for a --pkg-config-flags=--static link (zlib, zstd,
 # jitterentropy); without them configure stops with a misleading
 # "OpenSSL <3.0.0 is incompatible with the gpl".
-RUN apt-get update && apt-get install -y --no-install-recommends \
-    git curl ca-certificates wget unzip xz-utils grep coreutils \
+# [mackid1993] Every stage upgrades what the base image shipped, so a rebuild
+# carries Ubuntu's newest security fixes, not just the base image's.
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
+    git curl ca-certificates wget unzip xz-utils grep coreutils gnupg \
     build-essential pkg-config autoconf automake cmake libtool \
     yasm nasm meson ninja-build \
     libfreetype6-dev libass-dev libfontconfig1-dev libunistring-dev libnuma-dev \
@@ -55,8 +57,17 @@ RUN git clone --depth=1 https://code.videolan.org/videolan/x264.git /tmp/x264 \
  && printf '%-16s %-15s %s %s\n' "x264" "GPL-2.0+" "https://code.videolan.org/videolan/x264" "commit $(git -C /tmp/x264 rev-parse HEAD)" >> /usr/local/share/snappier-server/SOURCES
 
 # x265 (static) + pkg-config metadata
-ARG X265_VERSION=4.2
-RUN git clone --depth=1 --branch "${X265_VERSION}" https://bitbucket.org/multicoreware/x265_git.git /tmp/x265 \
+# [mackid1993] The newest x265 release tag is built every time;
+# X265_VERSION=<tag> builds that release instead.
+ARG X265_VERSION=latest
+RUN X265_VERSION="${X265_VERSION}"; \
+    if [ "${X265_VERSION}" = latest ]; then \
+      X265_VERSION="$(git ls-remote --tags https://bitbucket.org/multicoreware/x265_git.git \
+        | grep -oE 'refs/tags/[0-9]+\.[0-9]+(\.[0-9]+)?$' | sed 's#refs/tags/##' | sort -V | tail -1)"; \
+      [ -n "${X265_VERSION}" ] || { echo "could not find the newest x265 release" >&2; exit 1; }; \
+    fi; \
+    echo "x265 ${X265_VERSION}"; \
+    git clone --depth=1 --branch "${X265_VERSION}" https://bitbucket.org/multicoreware/x265_git.git /tmp/x265 \
  && cd /tmp/x265/build/linux \
  && cmake -G "Unix Makefiles" \
     -DCMAKE_INSTALL_PREFIX=/usr/local \
@@ -112,9 +123,10 @@ RUN git clone --depth=1 https://github.com/xiph/opus.git /tmp/opus \
 
 # FFmpeg. Upstream's configure line with --enable-nonfree --enable-libfdk_aac
 # replaced by --enable-version3 (needed for OpenSSL 3 under the GPL).
-ARG FFMPEG_REFRESH=1
+# The tarball is checked against FFmpeg's release signing key (fingerprint below).
+ARG FFMPEG_KEY_FPR=FCF986EA15E6E293A5644F10B4322F04D67658D8
 RUN set -eux; \
-  echo "FFMPEG_REFRESH=${FFMPEG_REFRESH} FFMPEG_VERSION=${FFMPEG_VERSION}"; \
+  echo "FFMPEG_VERSION=${FFMPEG_VERSION}"; \
   if [ "${FFMPEG_VERSION}" = "latest" ]; then \
     FFMPEG_TARBALL="$(curl -fsSL https://ffmpeg.org/releases/ | grep -Eo 'ffmpeg-[0-9]+\.[0-9]+(\.[0-9]+)?\.tar\.xz' | grep -vE 'rc|git' | sort -V | uniq | tail -1)"; \
   else \
@@ -123,6 +135,12 @@ RUN set -eux; \
   if [ -z "${FFMPEG_TARBALL}" ]; then echo "Failed to resolve FFmpeg tarball" >&2; exit 1; fi; \
   echo "Selected FFmpeg: ${FFMPEG_TARBALL}"; \
   curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "/tmp/${FFMPEG_TARBALL}" "https://ffmpeg.org/releases/${FFMPEG_TARBALL}"; \
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 -o "/tmp/${FFMPEG_TARBALL}.asc" "https://ffmpeg.org/releases/${FFMPEG_TARBALL}.asc"; \
+  export GNUPGHOME="$(mktemp -d)"; \
+  curl -fsSL --retry 5 --retry-all-errors --retry-delay 5 https://ffmpeg.org/ffmpeg-devel.asc | gpg --batch --import; \
+  gpg --batch --status-fd 1 --verify "/tmp/${FFMPEG_TARBALL}.asc" "/tmp/${FFMPEG_TARBALL}" | grep -q "^\[GNUPG:\] VALIDSIG ${FFMPEG_KEY_FPR} " \
+    || { echo "FFmpeg signature check failed" >&2; exit 1; }; \
+  rm -rf "${GNUPGHOME}"; \
   mkdir -p /tmp/ffmpeg && tar -xf "/tmp/${FFMPEG_TARBALL}" -C /tmp/ffmpeg --strip-components=1; \
   cd /tmp/ffmpeg; \
   export PKG_CONFIG_PATH="/usr/local/lib/pkgconfig:${PKG_CONFIG_PATH:-}"; \
@@ -149,7 +167,8 @@ RUN set -eux; \
     for e in h264_qsv hevc_qsv; do echo "$enc" | grep -q " $e " || { echo "missing $e" >&2; exit 1; }; done; \
   fi; \
   mkdir -p /usr/local/share/snappier-server; \
-  printf '%-16s %-15s %s %s\n' "FFmpeg" "GPL-3.0+" "https://ffmpeg.org/releases/${FFMPEG_TARBALL}" "release ${FFMPEG_TARBALL%.tar.xz}" >> /usr/local/share/snappier-server/SOURCES
+  printf '%-16s %-15s %s %s\n' "FFmpeg" "GPL-3.0+" "https://ffmpeg.org/releases/${FFMPEG_TARBALL}" "release ${FFMPEG_TARBALL%.tar.xz} (signature verified)" >> /usr/local/share/snappier-server/SOURCES; \
+  mv /usr/local/bin/ffmpeg /usr/local/bin/ffmpeg.real
 
 ########################################
 # Stage 1b: Build Comskip from source (upstream plus the VA-API patch)
@@ -158,26 +177,18 @@ FROM ubuntu:26.04 AS comskip-build
 
 ARG DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update \
+RUN apt-get update && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends \
       git ca-certificates build-essential autoconf automake libtool pkg-config patch \
       libargtable2-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev \
       libsdl2-dev \
  && rm -rf /var/lib/apt/lists/*
 
-# FFmpeg 8 removed AVCodecContext.ticks_per_frame, which Comskip still uses
-# (upstream issue #186); same replacement as upstream's image.
 # [mackid1993] comskip-vaapi.patch adds --vaapi: decoding through VA-API, the
 # Linux video interface Intel and AMD GPUs both provide (see the patch header).
 COPY comskip-vaapi.patch /tmp/comskip-vaapi.patch
 RUN git clone --depth=1 https://github.com/erikkaashoek/Comskip.git /tmp/comskip \
  && cd /tmp/comskip \
- && sed -i -e '/codec_id == AV_CODEC_ID_MPEG1VIDEO)/{N;/ticks_per_frame = 1;/d}' \
-      -e 's/is->dec_ctx->ticks_per_frame/COMSKIP_TICKS_PER_FRAME(is->dec_ctx)/g' \
-      -e '/#include <libavcodec\/avcodec.h>/a #define COMSKIP_TICKS_PER_FRAME(c) (((c)->codec_id != AV_CODEC_ID_MPEG1VIDEO \&\& (c)->codec_descriptor \&\& ((c)->codec_descriptor->props \& AV_CODEC_PROP_FIELDS)) ? 2 : 1)' \
-      mpeg2dec.c \
- && grep -q '^#define COMSKIP_TICKS_PER_FRAME' mpeg2dec.c \
- && ! grep -n 'TICKS_PER_FRAME(is->dec_ctx) = 1' mpeg2dec.c \
  && patch -p1 --binary < /tmp/comskip-vaapi.patch \
  && grep -q 'cl_use_vaapi' comskip.c \
  && ./autogen.sh \
@@ -186,7 +197,7 @@ RUN git clone --depth=1 https://github.com/erikkaashoek/Comskip.git /tmp/comskip
  && install -m 0755 comskip /usr/local/bin/comskip \
  && test -x /usr/local/bin/comskip \
  && mkdir -p /usr/local/share/snappier-server \
- && printf '%-16s %-15s %s %s\n' "Comskip" "GPL-2.0+" "https://github.com/erikkaashoek/Comskip" "commit $(git -C /tmp/comskip rev-parse HEAD), patched by the Dockerfile (FFmpeg 8 fix, VA-API decoding)" > /usr/local/share/snappier-server/SOURCES.comskip
+ && printf '%-16s %-15s %s %s\n' "Comskip" "GPL-2.0+" "https://github.com/erikkaashoek/Comskip" "commit $(git -C /tmp/comskip rev-parse HEAD), patched by the Dockerfile (VA-API decoding)" > /usr/local/share/snappier-server/SOURCES.comskip
 
 ########################################
 # Stage 2: Common runtime base (upstream's package list, plus minisign)
@@ -195,7 +206,7 @@ FROM ubuntu:26.04 AS runtime-base
 
 ARG DEBIAN_FRONTEND=noninteractive
 
-RUN apt-get update && apt-get install -y --no-install-recommends \
+RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-recommends \
     python3 \
     curl jq ca-certificates tzdata tini procps inotify-tools iproute2 coreutils \
     unzip minisign \
@@ -228,12 +239,14 @@ ENV NVIDIA_VISIBLE_DEVICES=all \
 FROM runtime-base AS runtime-ffmpeg
 
 # Upstream copies all of /usr/local (static libs and headers included); only
-# the programs and FFmpeg's data files are needed at runtime.
-COPY --from=ffmpeg-build /usr/local/bin /usr/local/bin
+# FFmpeg's two programs and its data files are needed at runtime. The build
+# fails if FFmpeg cannot start or misses a library here.
+COPY --from=ffmpeg-build /usr/local/bin/ffmpeg.real /usr/local/bin/ffprobe /usr/local/bin/
 COPY --from=ffmpeg-build /usr/local/share /usr/local/share
-RUN mv /usr/local/bin/ffmpeg /usr/local/bin/ffmpeg.real \
- && ln -sf /usr/local/bin/ffmpeg.real /usr/bin/ffmpeg.real \
- && ln -sf /usr/local/bin/ffprobe /usr/bin/ffprobe
+RUN ln -sf /usr/local/bin/ffmpeg.real /usr/bin/ffmpeg.real \
+ && ln -sf /usr/local/bin/ffprobe /usr/bin/ffprobe \
+ && ! ldd /usr/local/bin/ffmpeg.real | grep -q 'not found' \
+ && /usr/local/bin/ffmpeg.real -hide_banner -version | head -1
 
 ########################################
 # Stage 4: Final image
@@ -252,12 +265,9 @@ LABEL org.opencontainers.image.version="${VERSION}"
 LABEL org.opencontainers.image.created="${BUILD_DATE}"
 
 WORKDIR /opt
-RUN mkdir -p /logs /root/SnappierServer/epg /root/SnappierServer /opt/certs
-
-# Same layout upstream creates at build time; the CLI itself is installed
-# into /opt/SnappierServer by snappier-select.sh at start-up.
-RUN mkdir -p /opt/SnappierServer \
- && ln -sf /opt/SnappierServer /root/SnappierServer \
+# The data folder is mounted at /root/SnappierServer; the CLI itself is
+# installed into /opt/SnappierServer by snappier-select.sh at start-up.
+RUN mkdir -p /root/SnappierServer/epg /opt/SnappierServer \
  && echo '{}' > /opt/SnappierServer/config.json
 
 # Helper scripts
@@ -315,7 +325,7 @@ COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY snappier-select.sh /usr/local/bin/snappier-select.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/snappier-select.sh
 
-# Default environment variables (TZ intentionally unset, as upstream)
+# Default environment variables (TZ unset: UTC unless set in .env)
 # [mackid1993] COMSKIP_PATH and COMSKIP_INI point Snappier at this image's own
 # Comskip. They are the same for everyone, so they live here and not in the
 # compose files; set COMSKIP_INI in .env only to use a tuning file of your own.

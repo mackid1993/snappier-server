@@ -1,0 +1,7 @@
+# Keeps the GitHub Actions in the workflows on their newest versions.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly

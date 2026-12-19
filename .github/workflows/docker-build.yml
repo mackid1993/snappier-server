@@ -3,19 +3,20 @@ name: Build and Push Docker Image
 on:
   schedule:
     # Rebuild on the 1st of every month at midnight Eastern Time (5:00 UTC)
-    # to pick up base-image updates. The Snappier Server build itself is
-    # chosen at container start (SNAPPIER_VERSION), so new Snappier releases
-    # need no rebuild.
+    # to pick up base-image and package updates. The Snappier Server build
+    # itself is chosen at container start (SNAPPIER_VERSION), so new Snappier
+    # releases need no rebuild.
     - cron: '0 5 1 * *'
-  # Manual builds from the Actions tab. Pushes never build.
+  # Manual builds from the Actions tab. Pushes never build. A manual build of
+  # any branch other than main builds and tests the image without publishing it.
   workflow_dispatch:
 
 env:
   REGISTRY: ghcr.io
+  # Only main publishes.
+  PUBLISH: ${{ github.ref == 'refs/heads/main' }}
 
-permissions:
-  contents: read
-  packages: write
+permissions: {}
 
 jobs:
   prepare:
@@ -29,19 +30,20 @@ jobs:
         id: v
         run: |
           VERSION=$(date +'%Y.%m.%d')-${{ github.run_number }}
-          BUILD_DATE=${{ github.event.head_commit.timestamp }}
-          if [ -z "$BUILD_DATE" ]; then
-            BUILD_DATE=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
-          fi
+          BUILD_DATE=$(date -u +'%Y-%m-%dT%H:%M:%SZ')
           IMAGE="${{ env.REGISTRY }}/${GITHUB_REPOSITORY,,}"
           echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
           echo "build_date=${BUILD_DATE}" >> "$GITHUB_OUTPUT"
           echo "image=${IMAGE}" >> "$GITHUB_OUTPUT"
-          echo "Version ${VERSION}, built ${BUILD_DATE}, image ${IMAGE}"
+          echo "Version ${VERSION}, built ${BUILD_DATE}, image ${IMAGE}, publish ${{ env.PUBLISH }}"
 
   # Each architecture builds natively (no QEMU), then a manifest joins them.
+  # No build cache: every build installs the newest packages and sources.
   build:
     needs: prepare
+    permissions:
+      contents: read
+      packages: write
     strategy:
       fail-fast: true
       matrix:
@@ -50,30 +52,34 @@ jobs:
             runner: ubuntu-latest
             arch: amd64
           - platform: linux/arm64
-            runner: ubuntu-24.04-arm
+            runner: ubuntu-26.04-arm
             arch: arm64
     runs-on: ${{ matrix.runner }}
     steps:
       - name: Checkout repository
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        if: env.PUBLISH == 'true'
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
-      - name: Build and push by digest
+      - name: Build (and push by digest on main)
         id: build
-        uses: docker/build-push-action@v6
+        uses: docker/build-push-action@v7
         with:
           context: .
           platforms: ${{ matrix.platform }}
           pull: true
+          no-cache: true
           build-args: |
             VERSION=${{ needs.prepare.outputs.version }}
             BUILD_DATE=${{ needs.prepare.outputs.build_date }}
@@ -82,20 +88,20 @@ jobs:
             org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
             org.opencontainers.image.created=${{ needs.prepare.outputs.build_date }}
             org.opencontainers.image.revision=${{ github.sha }}
-          outputs: type=image,name=${{ needs.prepare.outputs.image }},push-by-digest=true,name-canonical=true,push=true
-          cache-from: type=registry,ref=${{ needs.prepare.outputs.image }}:buildcache-${{ matrix.arch }}
-          cache-to: type=registry,ref=${{ needs.prepare.outputs.image }}:buildcache-${{ matrix.arch }},mode=max
+          outputs: type=image,name=${{ needs.prepare.outputs.image }},push-by-digest=true,name-canonical=true,push=${{ env.PUBLISH }}
           provenance: false
           sbom: false
 
       - name: Export digest
+        if: env.PUBLISH == 'true'
         run: |
           mkdir -p /tmp/digests
           d="${{ steps.build.outputs.digest }}"
           touch "/tmp/digests/${d#sha256:}"
 
       - name: Upload digest
-        uses: actions/upload-artifact@v4
+        if: env.PUBLISH == 'true'
+        uses: actions/upload-artifact@v7
         with:
           name: digest-${{ matrix.arch }}
           path: /tmp/digests/*
@@ -104,20 +110,23 @@ jobs:
 
   merge:
     needs: [prepare, build]
+    if: github.ref == 'refs/heads/main'
+    permissions:
+      packages: write
     runs-on: ubuntu-latest
     steps:
       - name: Download digests
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: /tmp/digests
           pattern: digest-*
           merge-multiple: true
 
       - name: Set up Docker Buildx
-        uses: docker/setup-buildx-action@v3
+        uses: docker/setup-buildx-action@v4
 
       - name: Log in to GitHub Container Registry
-        uses: docker/login-action@v3
+        uses: docker/login-action@v4
         with:
           registry: ${{ env.REGISTRY }}
           username: ${{ github.actor }}

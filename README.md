@@ -43,8 +43,9 @@ This image runs Snappier Server in Docker on Intel/AMD (`amd64`) and ARM
   quickly without taking over the host. See
   [Commercial detection](#commercial-detection).
 - **A redistributable FFmpeg** (no non-free components) and a smaller image.
-- **Monthly rebuilds** on the 1st with a fresh Ubuntu base and current
-  packages, so security fixes arrive on their own. Pull `latest` to get them.
+- **Monthly rebuilds** on the 1st with a fresh Ubuntu base, every package
+  upgraded and the newest FFmpeg, codec libraries and Comskip, built without a
+  cache, so security fixes arrive on their own. Pull `latest` to get them.
 
 The original's push notifications, metadata fixer and catch-up extension are
 not included; see
@@ -773,8 +774,8 @@ docker compose up -d
 Compose uses the image you built as long as you don't run
 `docker compose pull`.
 
-The FFmpeg stage compiles the pinned version (9.0.1); pass
-`--build-arg FFMPEG_VERSION=latest` for the newest stable FFmpeg.
+The FFmpeg stage compiles the newest FFmpeg release and checks its signature;
+pass `--build-arg FFMPEG_VERSION=9.1` (or another release) to build that one.
 
 </details>
 
@@ -855,7 +856,8 @@ the lines from [GPU acceleration](#gpu-acceleration).
 
 ### What changed from the original, file by file
 
-- **Dockerfile:** no Snappier Server built in; FFmpeg 9.0.1 built with the
+- **Dockerfile:** no Snappier Server built in; the newest FFmpeg release
+  (signature-checked) built with the
   same options minus `--enable-nonfree` and `libfdk_aac` (an FFmpeg build with
   those may not be redistributed), plus VAAPI, Quick Sync and NVENC/NVDEC;
   Intel and AMD GPU drivers; only FFmpeg's programs copied into the image;
