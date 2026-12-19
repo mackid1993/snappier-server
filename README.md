@@ -332,14 +332,9 @@ services:
       FIREWALL_INPUT_PORTS: "${FIREWALL_INPUT_PORTS:-8000}"
     volumes:
       - ${GLUETUN_DIR:-./gluetun}:/gluetun
-    healthcheck:
-      test:
-        - CMD-SHELL
-        - ping -c 1 8.8.8.8 || exit 1
-      interval: 30s
-      timeout: 10s
-      retries: 3
-      start_period: 30s
+    # [mackid1993] gluetun's own health check decides when the tunnel is up; a
+    # ping to a public address failed on VPNs that drop ICMP and kept Snappier
+    # from starting.
 
   snappier-server:
     image: ghcr.io/mackid1993/snappier-server:${SNAPPIER_IMAGE_TAG:-latest}
