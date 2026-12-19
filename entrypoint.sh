@@ -12,7 +12,6 @@ PORT=8000
 HOST=0.0.0.0
 TZ="${TZ:-America/New_York}"
 
-GRACEFUL_SHUTDOWN_TIMEOUT=10  # seconds to wait for processes to shutdown gracefully
 
 DATA_ROOT="/root/SnappierServer"
 RECORDINGS_DIR="${DATA_ROOT}/Recordings"
@@ -97,13 +96,6 @@ log "==================================="
 # Helpers: other background jobs
 # -----------------------------
 start_helpers () {
-  # metadata_fixer.py — fixes bare time strings in catch-up .meta.json files
-  if [[ -f /opt/scripts/metadata_fixer.py ]]; then
-    log "Starting metadata_fixer ..."
-    ( exec python3 -u /opt/scripts/metadata_fixer.py >>"${LOG_ROOT}/metadata_fixer.log" 2>&1 ) & echo $! > /tmp/metadata_fixer.pid
-  fi
-
-
   # [mackid1993] comskip_resume.sh — finishes commercial scans a container stop cut short
   if [[ -x /opt/scripts/comskip_resume.sh ]]; then
     log "Starting comskip_resume ..."
@@ -126,36 +118,6 @@ build_args () {
 # -----------------------------
 cleanup () {
   log "shutting down ..."
-
-  # Kill all background processes with graceful shutdown
-  for f in /tmp/metadata_fixer.pid; do
-    if [[ -f "$f" ]]; then
-      local pid=$(cat "$f" 2>/dev/null)
-      if [[ -n "$pid" ]]; then
-        # Try graceful shutdown first (SIGTERM)
-        if kill -0 "$pid" 2>/dev/null; then
-          log "Shutting down process $pid gracefully..."
-          kill -TERM "$pid" 2>/dev/null || true
-
-          # Wait up to GRACEFUL_SHUTDOWN_TIMEOUT seconds for graceful shutdown
-          # to allow remux operations to complete and be logged
-          local max_iterations=$((GRACEFUL_SHUTDOWN_TIMEOUT * 2))  # 0.5s per iteration
-          local count=0
-          while kill -0 "$pid" 2>/dev/null && [[ $count -lt $max_iterations ]]; do
-            sleep 0.5
-            count=$((count + 1))
-          done
-
-          # Force kill if still running
-          if kill -0 "$pid" 2>/dev/null; then
-            log "Process $pid did not shutdown gracefully, forcing kill..."
-            kill -9 "$pid" 2>/dev/null || true
-          fi
-        fi
-      fi
-      rm -f "$f"
-    fi
-  done
 
   exit 0
 }

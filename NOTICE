@@ -1,7 +1,7 @@
 NOTICE
 
 The 0BSD license in LICENSE applies to mackid1993's work in this repository:
-snappier-select.sh, requirements.txt, the Dockerfile, the GitHub workflows,
+snappier-select.sh, the Dockerfile, the GitHub workflows,
 example.vpn.env, the README, and the changes to other files marked
 [mackid1993].
 

@@ -59,7 +59,7 @@ has "$c" "-c:v libx264" "filter_complex"
 printf '#!/bin/bash\necho "$*" > "%s/cs"\nexit 0\n' "$WORK" > "$WORK/fake-cs"
 chmod +x "$WORK/fake-cs"
 cs() { : > "$WORK/cs"; SNAPPIER_GPU="$1" SNAPPIER_GPU_NODE=/dev/dri/renderD128 COMSKIP_REAL="$WORK/fake-cs" \
-       METADATA_FIXER_DIR=/nonexistent "$CSW" --ini=x a.mkv > /dev/null 2>&1; cat "$WORK/cs"; }
+       "$CSW" --ini=x a.mkv > /dev/null 2>&1; cat "$WORK/cs"; }
 c=$(cs intel);  has "$c" "--vaapi --hwassist" "comskip intel"
 c=$(cs amd);    has "$c" "--vaapi --hwassist" "comskip amd"
 c=$(cs nvidia); has "$c" "--cuvid --hwassist" "comskip nvidia"

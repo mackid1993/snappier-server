@@ -46,8 +46,8 @@ This image runs Snappier Server in Docker on Intel/AMD (`amd64`) and ARM
 - **Monthly rebuilds** on the 1st with a fresh Ubuntu base and current
   packages, so security fixes arrive on their own. Pull `latest` to get them.
 
-The metadata fixer, FFmpeg wrapper and Comskip work as in the original image.
-The original's push notifications are not included; see
+The original's push notifications, metadata fixer and catch-up extension are
+not included; see
 [what changed](#what-changed-from-the-original-file-by-file).
 
 ---
@@ -784,11 +784,7 @@ the settings a setup needs. These are also read if you add them to `.env`:
 | `SNAPPIER_GPU` | detected | `intel`, `amd`, `nvidia` or `none`, for a host where the GPU detection guesses wrong. `none` keeps everything on the CPU. See [GPU acceleration](#gpu-acceleration). |
 | `SNAPPIER_GPU_NODE` | first render node | The `/dev/dri/renderD*` node to use when the host passes in more than one. |
 | `LIVE_RESTART_WAIT_MAX`, `LIVE_RECONNECT_DELAY_MAX`, `LIVE_READ_TIMEOUT` | `30` each | See [Recordings and outages](#recordings-and-outages). |
-| `CATCHUP_EXTENSION_ENABLED` | `1` | Adds minutes to every catch-up download so the end of the show isn't clipped. `0` turns it off. |
-| `CATCHUP_BUFFER_MINUTES` | `5` | How many minutes are added. |
-| `CATCHUP_AUDIO_BITRATE` | `384k` | Audio bitrate when a catch-up download's audio has to be re-encoded. |
-| `METADATA_FIX_INTERVAL` | `60` | Seconds between the metadata fixer's passes over the recordings folders. |
-| `XTREAM_CACHE_REFRESH_SEC`, `XTREAM_CACHE_TIMEOUT` | `10800`, `30` | How often the metadata fixer refreshes its channel list from the provider, and how long it waits for it. |
+| `CATCHUP_AUDIO_BITRATE` | `384k` | Audio bitrate when converting a recording to `.mkv` has to re-encode its audio (the name is kept from the original image). |
 
 Snappier Server itself also reads these (only when it starts, so recreate the
 container after changing them):
@@ -860,18 +856,19 @@ the lines from [GPU acceleration](#gpu-acceleration).
 - **`snappier-select.sh`** (new): installs the build chosen by
   `SNAPPIER_VERSION`, verifies it, caches it, then starts the original
   entrypoint.
-- **`requirements.txt`** (new): the one Python package the remaining helper
-  uses, pinned to the version in the original's published image.
 - **Push notifications removed:** the notification webhook, the log monitor
   that fed it, the health watcher and the TMDB lookup for notifications are
   not in this image, with their variables and port `9080`. The log monitor
   read `server.log` in the data folder, which current Snappier releases no
   longer write, so no recording alert could fire. Snappier Server's own TMDB
   metadata is not affected.
-- **`scripts/metadata_fixer.py`:** the clean-up of leftover metadata keeps
-  the metadata of a recording that is still on the schedule. In the original,
-  a recording scheduled more than about five minutes ahead lost its metadata
-  before it started and was listed without a channel or title.
+- **Metadata fixer and catch-up extension removed:** `metadata_fixer.py`,
+  `xtream_cache.py`, the comskip wrapper's sidecar renaming, and the FFmpeg
+  wrapper's catch-up extension (`CATCHUP_EXTENSION_ENABLED`,
+  `CATCHUP_BUFFER_MINUTES`) with its `-readrate 0`. Both read the provider's
+  catch-up address from FFmpeg's command line, which Snappier Server 2.0.7 and
+  newer no longer pass (FFmpeg reads from the server's own relay), and the
+  server now names catch-up downloads and pads catch-up recovery itself.
 - **`entrypoint.sh`:** a `config.json` that cannot be read is left untouched
   instead of being replaced by a file holding only the API token, and the
   token is written through a temporary file.

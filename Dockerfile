@@ -251,12 +251,6 @@ LABEL org.opencontainers.image.source="https://github.com/mackid1993/snappier-se
 LABEL org.opencontainers.image.version="${VERSION}"
 LABEL org.opencontainers.image.created="${BUILD_DATE}"
 
-# [mackid1993] The one Python package the remaining helper (xtream_cache.py)
-# uses, pinned to the version in upstream's published image.
-COPY requirements.txt /tmp/requirements.txt
-RUN python3 -m pip install --no-cache-dir --break-system-packages -r /tmp/requirements.txt \
- && rm /tmp/requirements.txt
-
 WORKDIR /opt
 RUN mkdir -p /logs /root/SnappierServer/epg /root/SnappierServer /opt/certs
 
@@ -267,7 +261,7 @@ RUN mkdir -p /opt/SnappierServer \
  && echo '{}' > /opt/SnappierServer/config.json
 
 # Helper scripts
-COPY scripts/metadata_fixer.py scripts/xtream_cache.py scripts/comskip_resume.sh /opt/scripts/
+COPY scripts/comskip_resume.sh /opt/scripts/
 RUN chmod +x /opt/scripts/comskip_resume.sh
 
 # FFmpeg wrapper (becomes /usr/local/bin/ffmpeg, calls ffmpeg.real under the hood)

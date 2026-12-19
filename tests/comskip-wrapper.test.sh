@@ -19,7 +19,7 @@ last="${*: -1}"; rc="${last##*-rc}"; rc="${rc%%.*}"
 exit "$rc"
 EOF
 chmod +x "$WORK/fake-comskip"
-export COMSKIP_REAL="$WORK/fake-comskip" FAKE_DIR="$WORK" METADATA_FIXER_DIR=/nonexistent
+export COMSKIP_REAL="$WORK/fake-comskip" FAKE_DIR="$WORK"
 run() { : > "$WORK/calls"; "$WRAPPER" "$@" > /dev/null 2>&1; }
 
 unset COMSKIP_THREADS
