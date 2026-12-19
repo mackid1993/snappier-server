@@ -156,6 +156,10 @@ SNAPPIER_VERSION=stable
 GPU_DEVICE=
 DOCKER_RUNTIME=
 
+# [mackid1993] Threads each Comskip scan decodes with (default 4; 0 leaves it
+# to Comskip). Raise it for faster scans on a large CPU.
+#COMSKIP_THREADS=4
+
 # ---------- Core ----------
 # [mackid1993] Port for the web UI and the Snappier IPTV app, on your network
 # (the container always listens on 8000).
@@ -408,6 +412,10 @@ SNAPPIER_VERSION=stable
 #   NVIDIA:       DOCKER_RUNTIME=nvidia  (needs the NVIDIA Container Toolkit)
 GPU_DEVICE=
 DOCKER_RUNTIME=
+
+# [mackid1993] Threads each Comskip scan decodes with (default 4; 0 leaves it
+# to Comskip). Raise it for faster scans on a large CPU.
+#COMSKIP_THREADS=4
 
 # ---------- Core ----------
 # [mackid1993] Port for the web UI and the Snappier IPTV app, on your network
@@ -771,10 +779,30 @@ the settings a setup needs. These are also read if you add them to `.env`:
 
 | Variable | Default | What it does |
 |---|---|---|
+| `COMSKIP_THREADS` | `4` | Threads each commercial scan decodes with, on the GPU or the CPU. `0` leaves it to Comskip. See [Commercial detection](#commercial-detection). |
+| `COMSKIP_INI` | the image's own file | A Comskip tuning file of your own. See [Commercial detection](#commercial-detection). |
+| `SNAPPIER_GPU` | detected | `intel`, `amd`, `nvidia` or `none`, for a host where the GPU detection guesses wrong. `none` keeps everything on the CPU. See [GPU acceleration](#gpu-acceleration). |
+| `SNAPPIER_GPU_NODE` | first render node | The `/dev/dri/renderD*` node to use when the host passes in more than one. |
 | `LIVE_RESTART_WAIT_MAX`, `LIVE_RECONNECT_DELAY_MAX`, `LIVE_READ_TIMEOUT` | `30` each | See [Recordings and outages](#recordings-and-outages). |
 | `CATCHUP_EXTENSION_ENABLED` | `1` | Adds minutes to every catch-up download so the end of the show isn't clipped. `0` turns it off. |
 | `CATCHUP_BUFFER_MINUTES` | `5` | How many minutes are added. |
-| `COMSKIP_INI` | the image's own file | A Comskip tuning file of your own. See [Commercial detection](#commercial-detection). |
+| `CATCHUP_AUDIO_BITRATE` | `384k` | Audio bitrate when a catch-up download's audio has to be re-encoded. |
+| `METADATA_FIX_INTERVAL` | `60` | Seconds between the metadata fixer's passes over the recordings folders. |
+| `XTREAM_CACHE_REFRESH_SEC`, `XTREAM_CACHE_TIMEOUT` | `10800`, `30` | How often the metadata fixer refreshes its channel list from the provider, and how long it waits for it. |
+
+Snappier Server itself also reads these (only when it starts, so recreate the
+container after changing them):
+
+| Variable | Default | What it does |
+|---|---|---|
+| `SNAPPIER_COMSKIP_AT_ONCE` | `2` | How many Comskip scans run at the same time. |
+| `SNAPPIER_RECORDING_SILENCE_SECONDS` | `10` | Seconds without data from the provider before a recording closes the connection and carries on in a new part. |
+
+The compose files read `SNAPPIER_IMAGE_TAG`, `SNAPPIER_VERSION`, `GPU_DEVICE`,
+`DOCKER_RUNTIME`, `HOST_PORT`, `TZ`, `DATA_DIR` and, for the VPN setup,
+`GLUETUN_DIR` and `FIREWALL_INPUT_PORTS`; each setup's `.env` describes them.
+The VPN's own settings are gluetun's, described in its `.env` and the
+[gluetun wiki](https://github.com/qdm12/gluetun-wiki).
 
 Everything else is set in Snappier's dashboard.
 
