@@ -189,13 +189,14 @@ map_fdk_to_native_aac(){
 # -crf becomes the GPU encoder's quality setting, -tune and -x26x-params go, and
 # a forced yuv420p becomes nv12 where the GPU needs it. Stream copies (-c copy),
 # audio and everything else are left alone. A command using -filter_complex is
-# left on the CPU, since its filter graph may not accept GPU frames.
+# left on the CPU, since its filter graph may not accept GPU frames, and so is
+# an encode the GPU cannot do (each GPU encoder is tested once with one frame).
 GPU_LIB="${GPU_LIB:-/usr/local/lib/snappier/gpu.sh}"
 # shellcheck source=/dev/null
 [[ -r "$GPU_LIB" ]] && source "$GPU_LIB"
 
 map_video_encoder(){
-  local vendor node i a next enc new_args=() mapped=0 first_input=-1 last_input=-1 vf_idx=-1
+  local vendor node i a next enc codecs="" new_args=() mapped=0 first_input=-1 last_input=-1 vf_idx=-1
   type -t gpu_vendor >/dev/null || return 0
   [[ " ${ARGS[*]} " == *" -filter_complex "* ]] && return 0
   # Options after the last -i belong to the output; a -c:v before an -i picks a decoder and is
@@ -207,18 +208,32 @@ map_video_encoder(){
   for ((i = last_input + 1; i < ${#ARGS[@]}; i++)); do
     case "${ARGS[$i]}" in
       -c:v|-c:v:0|-codec:v|-codec:v:0|-vcodec)
-        case "${ARGS[$((i+1))]:-}" in libx264|libx265|h264|hevc) mapped=$((mapped + 1)) ;; esac ;;
+        case "${ARGS[$((i+1))]:-}" in
+          libx264|h264) mapped=$((mapped + 1)); codecs="$codecs h264" ;;
+          libx265|hevc) mapped=$((mapped + 1)); codecs="$codecs hevc" ;;
+        esac ;;
     esac
   done
   [[ $mapped -gt 0 ]] || return 0
   vendor="$(gpu_vendor)"
   [[ "$vendor" == none ]] && return 0
-  # Quick Sync on Intel needs a runtime for the GPU's generation; if it cannot start here, the
-  # same GPU encodes through VA-API instead.
-  if [[ "$vendor" == intel ]] && ! qsv_works; then
-    log "Quick Sync cannot start on this GPU; encoding through VA-API"
-    vendor=amd
-  fi
+  # Each GPU encoder is tried once with a single test frame before it is used (cached). Intel:
+  # Quick Sync, else VA-API on the same GPU (Quick Sync needs a runtime for the GPU's
+  # generation). AMD: VA-API. NVIDIA: NVENC. If the GPU cannot encode a codec the command
+  # asks for, the command stays on the CPU exactly as given.
+  case "$vendor" in
+    intel)
+      if ! encoders_work qsv $codecs; then
+        if encoders_work vaapi $codecs; then
+          log "Quick Sync cannot encode here; encoding through VA-API"
+          vendor=amd
+        else
+          log "The GPU cannot encode${codecs}; staying on the CPU"; return 0
+        fi
+      fi ;;
+    amd)    encoders_work vaapi $codecs || { log "VA-API cannot encode${codecs}; staying on the CPU"; return 0; } ;;
+    nvidia) encoders_work nvenc $codecs || { log "NVENC cannot encode${codecs}; staying on the CPU"; return 0; } ;;
+  esac
   # VA-API encoders need their frames uploaded per output; with more than one encoded output
   # the command is left on the CPU.
   [[ "$vendor" == amd && $mapped -gt 1 ]] && return 0
@@ -288,19 +303,38 @@ map_video_encoder(){
   log "Video encoding moved to the GPU ($vendor)"
 }
 
-# True when a Quick Sync session can be opened (checked once per container start).
-qsv_works(){
-  local cache=/tmp/snappier-qsv-check
-  [[ -n "${SNAPPIER_QSV_OK:-}" ]] && { [[ "$SNAPPIER_QSV_OK" == 1 ]]; return; }
-  if [[ ! -f "$cache" ]]; then
-    if timeout 15 "${FFMPEG_REAL}" -hide_banner -v error -init_hw_device "qsv=qsv:hw_any,child_device=$(gpu_node)" \
-         -f lavfi -i "nullsrc=s=256x144:d=0.1" -vf format=nv12 -c:v h264_qsv -frames:v 1 -f null - >/dev/null 2>&1; then
-      echo 1 > "$cache"
-    else
-      echo 0 > "$cache"
+# True when every named codec (h264, hevc) encodes one test frame on the GPU through the given
+# kind (qsv, vaapi, nvenc). Each result is kept in /tmp for the life of the container.
+# SNAPPIER_ENC_OK=1|0 (and SNAPPIER_QSV_OK for Quick Sync) override the test; the build
+# tests use them.
+encoders_work(){
+  local kind="$1" codec cache node; shift
+  for codec in "$@"; do
+    if [[ "$kind" == qsv && -n "${SNAPPIER_QSV_OK:-}" ]]; then
+      [[ "$SNAPPIER_QSV_OK" == 1 ]] || return 1; continue
     fi
-  fi
-  [[ "$(cat "$cache" 2>/dev/null)" == 1 ]]
+    if [[ -n "${SNAPPIER_ENC_OK:-}" ]]; then
+      [[ "$SNAPPIER_ENC_OK" == 1 ]] || return 1; continue
+    fi
+    cache="/tmp/snappier-enc-${kind}-${codec}"
+    if [[ ! -s "$cache" ]]; then
+      node="$(gpu_node)"
+      local -a hw=() vf=(-vf format=nv12)
+      case "$kind" in
+        qsv)   hw=(-init_hw_device "qsv=qsv:hw_any,child_device=${node}") ;;
+        vaapi) hw=(-vaapi_device "$node"); vf=(-vf format=nv12,hwupload) ;;
+        nvenc) vf=() ;;
+      esac
+      if timeout 15 "${FFMPEG_REAL}" -hide_banner -v error "${hw[@]}" -f lavfi -i "nullsrc=s=256x144:d=0.1" \
+           "${vf[@]}" -c:v "${codec}_${kind}" -frames:v 1 -f null - >/dev/null 2>&1; then
+        echo 1 > "$cache"
+      else
+        echo 0 > "$cache"
+      fi
+    fi
+    [[ "$(cat "$cache" 2>/dev/null)" == 1 ]] || return 1
+  done
+  return 0
 }
 
 main(){

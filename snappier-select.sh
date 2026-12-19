@@ -98,9 +98,14 @@ install_build() {
   echo "$ver $dir" > "$CACHE/current"
   export SNAPPIER_SERVER_VERSION="$ver"
   log "running Snappier Server $ver (SNAPPIER_VERSION=$REQ)"
-  case "$ver" in
-    1.*|2.0.[0-6]-*|2.0.[0-6]) log "WARNING: $ver is older than 2.0.7; this image needs Snappier Server 2.0.7 or newer" ;;
+}
+
+# [mackid1993] This image needs Snappier Server 2.0.7 or newer (see README).
+too_old() {
+  case "$1" in
+    0.*|1.*|2.0.[0-6]-*|2.0.[0-6]) return 0 ;;
   esac
+  return 1
 }
 
 use_last() {
@@ -119,7 +124,13 @@ use_last() {
 mkdir -p "$CACHE"
 if RES="$(resolve)" && [ -n "$RES" ]; then
   read -r VER URL <<<"$RES"
-  if DIR="$(fetch "$VER" "$URL")"; then
+  # The version names folders and files, so only a plain release number is accepted.
+  if ! [[ "$VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]]; then
+    use_last "unexpected version string from $SITE"
+  elif too_old "$VER"; then
+    log "ERROR: Snappier Server $VER is older than 2.0.7, which this image needs; set SNAPPIER_VERSION to stable, beta or 2.0.7 or newer"
+    exit 1
+  elif DIR="$(fetch "$VER" "$URL")"; then
     install_build "$VER" "$DIR"
   else
     use_last "could not get $VER"

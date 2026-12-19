@@ -31,7 +31,7 @@ busy(){
   [[ "$f" == *.mkv && -e "${base}.ts" ]] && return 0
   age=$(( $(date +%s) - $(stat -c %Y "$f" 2>/dev/null || echo 0) ))
   (( age < 120 )) && return 0
-  pgrep -f -- "comskip.*$(basename "$base")" >/dev/null 2>&1 && return 0
+  ps -eo args= | grep -F -- "$(basename "$base")" | grep -q comskip && return 0
   return 1
 }
 

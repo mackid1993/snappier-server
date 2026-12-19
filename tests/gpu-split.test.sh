@@ -22,7 +22,7 @@ chmod +x "$WORK/fake"
 ff() {  # vendor, ffmpeg args...  -> prints the command the wrapper ran
   local v="$1"; shift
   : > "$WORK/call"
-  SNAPPIER_GPU="$v" SNAPPIER_GPU_NODE=/dev/dri/renderD128 SNAPPIER_QSV_OK="${QSV_OK:-1}" bash -c \
+  SNAPPIER_GPU="$v" SNAPPIER_GPU_NODE=/dev/dri/renderD128 SNAPPIER_QSV_OK="${QSV_OK:-1}" SNAPPIER_ENC_OK="${ENC_OK:-1}" bash -c \
     'source "$1"; set +e; FFMPEG_REAL="$2"; LOG_FILE="$3/log"; shift 3; main "$@"' \
     _ "$FFW" "$WORK/fake" "$WORK" "$@" > /dev/null 2>&1
   cat "$WORK/call"
@@ -56,6 +56,12 @@ has "$c" "-c:v libx264" "no GPU"
 c=$(ff intel -i in.mkv -filter_complex "[0:v]scale=640:360[v]" -map "[v]" -c:v libx264 out.mp4)
 has "$c" "-c:v libx264" "filter_complex"
 
+c=$(QSV_OK=0 ENC_OK=0 ff intel "${ENC[@]}")
+has "$c" "-c:v libx264" "intel GPU that cannot encode stays on the CPU"; hasnt "$c" "_vaapi" "intel CPU fallback"
+
+c=$(ENC_OK=0 ff nvidia "${ENC[@]}")
+has "$c" "-c:v libx264" "nvidia that cannot encode stays on the CPU"
+
 c=$(QSV_OK=0 ff intel "${ENC[@]}")
 has "$c" "-c:v h264_vaapi" "intel without Quick Sync falls back to VA-API"; has "$c" "-vaapi_device" "intel fallback"
 
@@ -87,4 +93,4 @@ wp=$!; sleep 1
 kill -TERM "$wp"; wait "$wp" 2>/dev/null; sleep 1
 if pgrep -f "slow-cs.*stop-test.mkv" > /dev/null; then pkill -f "slow-cs.*stop-test.mkv"; fail "comskip kept running after its wrapper was stopped"; fi
 
-echo "gpu-split test passed: Quick Sync/VA-API/NVENC encodes, copies, decoders and CPU-only untouched, Intel VA-API fallback, Comskip VA-API/NVDEC, stop passed on"
+echo "gpu-split test passed: Quick Sync/VA-API/NVENC encodes, copies, decoders and CPU-only untouched, Intel VA-API fallback, CPU fallback, Comskip VA-API/NVDEC, stop passed on"

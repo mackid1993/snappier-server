@@ -25,12 +25,22 @@ gpu_vendor() {
   echo none
 }
 
-# The render node VA-API and Quick Sync use (first one present).
+# The render node VA-API and Quick Sync use: the first one belonging to the
+# detected Intel or AMD GPU, so a host that also passes in another GPU's node
+# (an NVIDIA card's, say) does not get the wrong one.
 gpu_node() {
-  local node
+  local node want="" first=""
   [[ -n "${SNAPPIER_GPU_NODE:-}" ]] && { echo "$SNAPPIER_GPU_NODE"; return; }
+  case "$(gpu_vendor)" in
+    intel) want=0x8086 ;;
+    amd)   want=0x1002 ;;
+  esac
   for node in /dev/dri/renderD*; do
-    [[ -e "$node" ]] && { echo "$node"; return; }
+    [[ -e "$node" ]] || continue
+    [[ -n "$first" ]] || first="$node"
+    if [[ -n "$want" && "$(cat "/sys/class/drm/${node##*/}/device/vendor" 2>/dev/null || true)" == "$want" ]]; then
+      echo "$node"; return
+    fi
   done
-  echo /dev/dri/renderD128
+  echo "${first:-/dev/dri/renderD128}"
 }

@@ -10,7 +10,7 @@ log(){ printf "[entrypoint] %s %s\n" "$(date -u +%FT%TZ)" "$*"; }
 # everyone, so they are fixed here. HOST_PORT in .env chooses the port on your network.
 PORT=8000
 HOST=0.0.0.0
-TZ="${TZ:-America/New_York}"
+TZ="${TZ:-UTC}"
 
 
 DATA_ROOT="/root/SnappierServer"
@@ -52,6 +52,7 @@ if [[ -n "${SNAPPIER_API_TOKEN}" ]]; then
   # [mackid1993] A config.json that cannot be read as JSON is left exactly as it is: writing a fresh file with only the
   # token in its place would throw away every provider, playlist login and paired device in it. The new
   # file is written beside the old one and moved over it, so a stop in the middle cannot leave half a file.
+  rc=0
   SNAPPIER_API_TOKEN="${SNAPPIER_API_TOKEN}" python3 -c "
 import json, os, shutil, sys
 path = sys.argv[1]
@@ -73,8 +74,8 @@ with open(tmp, 'w') as f:
     os.fsync(f.fileno())
 shutil.copymode(path, tmp)
 os.replace(tmp, path)
-" "${CONFIG_FILE}" 2>/dev/null
-  case $? in
+" "${CONFIG_FILE}" 2>/dev/null || rc=$?
+  case $rc in
     0) log "API token is in config.json" ;;
     3) log "WARN: config.json is not valid JSON; it was left untouched and the API token was not written" ;;
     *) log "WARN: failed to write API token" ;;
