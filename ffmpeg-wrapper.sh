@@ -221,6 +221,96 @@ map_fdk_to_native_aac(){
   ARGS=("${new_args[@]}")
 }
 
+# -------- [mackid1993/snappier-server] Video encoding on the GPU --------
+# A software video encode (libx264/libx265, or -c:v h264/hevc) is moved to the
+# GPU the container was given, with no setting to turn it off:
+#   Intel:  Quick Sync   (h264_qsv / hevc_qsv)
+#   AMD:    VA-API       (h264_vaapi / hevc_vaapi, frames uploaded with hwupload)
+#   NVIDIA: NVENC        (h264_nvenc / hevc_nvenc)
+# Encoder options that only x264/x265 understand are translated or dropped:
+# -crf becomes the GPU encoder's quality setting, -tune and -x26x-params go, and
+# a forced yuv420p becomes nv12 where the GPU needs it. Stream copies (-c copy),
+# audio and everything else are left alone. A command using -filter_complex is
+# left on the CPU, since its filter graph may not accept GPU frames.
+GPU_LIB="${GPU_LIB:-/usr/local/lib/snappier/gpu.sh}"
+# shellcheck source=/dev/null
+[[ -r "$GPU_LIB" ]] && source "$GPU_LIB"
+
+map_video_encoder(){
+  local vendor node i a next enc new_args=() mapped="" first_input=-1 vf_idx=-1
+  type -t gpu_vendor >/dev/null || return 0
+  vendor="$(gpu_vendor)"
+  [[ "$vendor" == none ]] && return 0
+  [[ " ${ARGS[*]} " == *" -filter_complex "* ]] && return 0
+  # Anything to do?
+  for ((i = 0; i < ${#ARGS[@]}; i++)); do
+    case "${ARGS[$i]}" in
+      -c:v|-c:v:0|-codec:v|-codec:v:0|-vcodec)
+        case "${ARGS[$((i+1))]:-}" in libx264|libx265|h264|hevc) mapped=1 ;; esac ;;
+    esac
+  done
+  [[ -n "$mapped" ]] || return 0
+  node="$(gpu_node)"
+  i=0
+  while [[ $i -lt ${#ARGS[@]} ]]; do
+    a="${ARGS[$i]}"; next="${ARGS[$((i+1))]:-}"
+    case "$a" in
+      -c:v|-c:v:0|-codec:v|-codec:v:0|-vcodec)
+        case "$next" in
+          libx264|h264) enc=h264 ;;
+          libx265|hevc) enc=hevc ;;
+          *) new_args+=("$a" "$next"); i=$((i+2)); continue ;;
+        esac
+        case "$vendor" in
+          intel)  new_args+=("$a" "${enc}_qsv") ;;
+          nvidia) new_args+=("$a" "${enc}_nvenc") ;;
+          amd)    new_args+=("$a" "${enc}_vaapi") ;;
+        esac
+        i=$((i+2)); continue ;;
+      -crf|-crf:v)
+        case "$vendor" in
+          intel)  new_args+=(-global_quality "$next") ;;
+          nvidia) new_args+=(-cq "$next") ;;
+          amd)    new_args+=(-qp "$next") ;;
+        esac
+        i=$((i+2)); continue ;;
+      -preset|-preset:v)
+        if [[ "$vendor" == intel ]]; then
+          case "$next" in ultrafast|superfast) next=veryfast ;; placebo) next=veryslow ;; esac
+          new_args+=("$a" "$next")
+        fi
+        i=$((i+2)); continue ;;
+      -tune|-tune:v|-x264-params|-x265-params|-x264opts)
+        i=$((i+2)); continue ;;
+      -pix_fmt|-pix_fmt:v)
+        if [[ "$vendor" != nvidia && "$next" == yuv420p ]]; then next=nv12; fi
+        [[ "$vendor" == amd ]] || new_args+=("$a" "$next")
+        i=$((i+2)); continue ;;
+      -vf|-filter:v)
+        vf_idx=${#new_args[@]}
+        new_args+=("$a" "$next"); i=$((i+2)); continue ;;
+      -i)
+        [[ $first_input -lt 0 ]] && first_input=${#new_args[@]}
+        new_args+=("$a" "$next"); i=$((i+2)); continue ;;
+    esac
+    new_args+=("$a"); i=$((i+1))
+  done
+  if [[ "$vendor" == amd ]]; then
+    # VA-API encoders take GPU frames: open the device and upload after any filters.
+    if [[ $vf_idx -ge 0 ]]; then
+      new_args[$((vf_idx+1))]="${new_args[$((vf_idx+1))]},format=nv12,hwupload"
+    else
+      local last=$(( ${#new_args[@]} - 1 ))
+      new_args=("${new_args[@]:0:$last}" -vf "format=nv12,hwupload" "${new_args[$last]}")
+    fi
+    if [[ $first_input -ge 0 ]]; then
+      new_args=("${new_args[@]:0:$first_input}" -vaapi_device "$node" "${new_args[@]:$first_input}")
+    fi
+  fi
+  ARGS=("${new_args[@]}")
+  log "Video encoding moved to the GPU ($vendor)"
+}
+
 main(){
   START_TIME=$(date +%s%N)
   ARGS=()
@@ -272,6 +362,8 @@ main(){
       log "libfdk_aac not available in this FFmpeg; using native aac encoder"
     fi
   fi
+
+  map_video_encoder
 
   if [[ "$HAS_TS_INPUT" == "1" && "$HAS_MKV_OUTPUT" == "1" ]]; then
     dest="${ARGS[-1]}"

@@ -22,8 +22,9 @@ This image runs Snappier Server in Docker on Intel/AMD (`amd64`) and ARM
 - **Every download is verified** with the publisher's minisign signature
   before it runs. If the site is down, the last verified build starts.
 - **GPU acceleration for Intel, AMD and NVIDIA.** Commercial detection
-  (Comskip) decodes on the GPU, and FFmpeg has VAAPI, Quick Sync and
-  NVENC/NVDEC. On a 12th-gen Intel iGPU, Comskip's CPU use roughly halved.
+  (Comskip) decodes on the GPU through VA-API (Intel, AMD) or NVDEC
+  (NVIDIA), and any video encode goes to Quick Sync, VA-API or NVENC. See
+  [GPU acceleration](#gpu-acceleration).
 - **Works on your network out of the box:** port `8000`, reachable from the
   app, and `PUBLIC_BASE_URL` for setups behind a VPN.
 - **A fresh install just works, and keeps everything.** The whole data folder
@@ -536,15 +537,25 @@ gluetun, not both.
 
 Commercial detection is the heaviest job in this container: Comskip decodes
 every finished recording in full. With a GPU passed in, it decodes on the GPU.
-The container detects the GPU itself; if a GPU run ever fails, Comskip repeats
-it on the CPU, so you never lose the markers.
+The container detects the GPU itself and uses it like this:
 
-| GPU | Set in `.env` | What uses it |
-|---|---|---|
-| Intel (Broadwell and newer) | `GPU_DEVICE=/dev/dri` | Comskip (Quick Sync) and FFmpeg (VAAPI, Quick Sync) |
-| AMD | `GPU_DEVICE=/dev/dri` | FFmpeg (VAAPI). Comskip has no AMD decoder, so it stays on the CPU |
-| NVIDIA | `DOCKER_RUNTIME=nvidia` | Comskip (NVDEC) and FFmpeg (NVENC/NVDEC) |
+| GPU | Set in `.env` | Comskip decodes with | A video encode uses |
+|---|---|---|---|
+| Intel (Broadwell and newer) | `GPU_DEVICE=/dev/dri` | VA-API | Quick Sync |
+| AMD | `GPU_DEVICE=/dev/dri` | VA-API | VA-API |
+| NVIDIA | `DOCKER_RUNTIME=nvidia` | NVDEC | NVENC |
 
+- Comskip's VA-API decoding is added by this image's build
+  (`comskip-vaapi.patch`). If a GPU run ever fails, the scan is repeated on
+  the CPU, so you never lose the markers. On a 12th-gen Intel iGPU a scan
+  used about 40% less CPU and found the same breaks to the hundredth of a
+  second.
+- Snappier Server does not re-encode video today: recording, remuxing,
+  catch-up downloads and live playback copy the stream. If an FFmpeg call
+  does encode video with x264 or x265, it is moved to the GPU above, with
+  x264-only options translated. There is no setting to turn that off.
+- `SNAPPIER_GPU=intel`, `amd`, `nvidia` or `none` in `.env` overrides the
+  detection, for hosts where it guesses wrong.
 - NVIDIA needs the NVIDIA driver and the
   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
   on the host.

@@ -30,29 +30,25 @@ PY
 # [mackid1993/snappier-server] GPU decoding for Comskip. Comskip decodes the
 # whole recording, which is the heaviest thing this container does. When a GPU
 # is passed in (see "GPU acceleration" in the README), decode on it:
-#   Intel (vendor 0x8086 render node): --qsv     (Intel Quick Sync)
-#   NVIDIA (/dev/nvidia0 + libcuda):   --cuvid   (NVDEC)
-# AMD has no decoder Comskip can use, so it stays on the CPU. If a GPU run
-# fails (exit code above 1; Comskip exits 1 when it finds no commercials),
-# the run is repeated on the CPU, so a GPU problem never costs the .edl.
-gpu_args() {
-  local node vendor
-  if [[ -e /dev/nvidia0 ]] && ldconfig -p 2>/dev/null | grep -q 'libcuda\.so'; then
-    echo "--cuvid --hwassist"; return
-  fi
-  for node in /dev/dri/renderD*; do
-    [[ -e "$node" ]] || continue
-    vendor="$(cat "/sys/class/drm/${node##*/}/device/vendor" 2>/dev/null || true)"
-    if [[ "$vendor" == "0x8086" ]]; then
-      echo "--qsv --hwassist"; return
-    fi
-  done
-}
+#   Intel or AMD (/dev/dri): --vaapi  (VA-API; added to Comskip by this image's
+#                            build, COMSKIP_VAAPI_DEVICE names the render node)
+#   NVIDIA:                  --cuvid  (NVDEC)
+# If a GPU run fails (exit code above 1; Comskip exits 1 when it finds no
+# commercials), the run is repeated on the CPU, so a GPU problem never costs the
+# .edl. A stream VA-API cannot decode falls back to the CPU inside Comskip.
+GPU_LIB="${GPU_LIB:-/usr/local/lib/snappier/gpu.sh}"
+# shellcheck source=/dev/null
+[[ -r "$GPU_LIB" ]] && source "$GPU_LIB"
 
 GPU_ARGS=""
 case " $* " in
-  *" --qsv "*|*" --cuvid "*|*" --vdpau "*|*" --dxva2 "*|*" --hwassist "*) ;;
-  *) GPU_ARGS="$(gpu_args)" ;;
+  *" --qsv "*|*" --cuvid "*|*" --vdpau "*|*" --dxva2 "*|*" --vaapi "*|*" --hwassist "*) ;;
+  *)
+    case "$(type -t gpu_vendor >/dev/null && gpu_vendor || echo none)" in
+      intel|amd) GPU_ARGS="--vaapi --hwassist"
+                 [[ -n "${COMSKIP_VAAPI_DEVICE:-}" ]] || { COMSKIP_VAAPI_DEVICE="$(gpu_node)"; export COMSKIP_VAAPI_DEVICE; } ;;
+      nvidia)    GPU_ARGS="--cuvid --hwassist" ;;
+    esac ;;
 esac
 
 # [mackid1993/snappier-server] Comskip's decoding threads. Comskip otherwise

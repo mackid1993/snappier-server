@@ -152,7 +152,7 @@ RUN set -eux; \
   printf '%-16s %-15s %s %s\n' "FFmpeg" "GPL-3.0+" "https://ffmpeg.org/releases/${FFMPEG_TARBALL}" "release ${FFMPEG_TARBALL%.tar.xz}" >> /usr/local/share/snappier-server/SOURCES
 
 ########################################
-# Stage 1b: Build Comskip from source (identical to upstream)
+# Stage 1b: Build Comskip from source (upstream plus the VA-API patch)
 ########################################
 FROM ubuntu:26.04 AS comskip-build
 
@@ -160,13 +160,16 @@ ARG DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update \
  && apt-get install -y --no-install-recommends \
-      git ca-certificates build-essential autoconf automake libtool pkg-config \
+      git ca-certificates build-essential autoconf automake libtool pkg-config patch \
       libargtable2-dev libavformat-dev libavcodec-dev libavutil-dev libswscale-dev \
       libsdl2-dev \
  && rm -rf /var/lib/apt/lists/*
 
 # FFmpeg 8 removed AVCodecContext.ticks_per_frame, which Comskip still uses
 # (upstream issue #186); same replacement as upstream's image.
+# [mackid1993] comskip-vaapi.patch adds --vaapi: decoding through VA-API, the
+# Linux video interface Intel and AMD GPUs both provide (see the patch header).
+COPY comskip-vaapi.patch /tmp/comskip-vaapi.patch
 RUN git clone --depth=1 https://github.com/erikkaashoek/Comskip.git /tmp/comskip \
  && cd /tmp/comskip \
  && sed -i -e '/codec_id == AV_CODEC_ID_MPEG1VIDEO)/{N;/ticks_per_frame = 1;/d}' \
@@ -175,13 +178,15 @@ RUN git clone --depth=1 https://github.com/erikkaashoek/Comskip.git /tmp/comskip
       mpeg2dec.c \
  && grep -q '^#define COMSKIP_TICKS_PER_FRAME' mpeg2dec.c \
  && ! grep -n 'TICKS_PER_FRAME(is->dec_ctx) = 1' mpeg2dec.c \
+ && patch -p1 --binary < /tmp/comskip-vaapi.patch \
+ && grep -q 'cl_use_vaapi' comskip.c \
  && ./autogen.sh \
  && ./configure --bindir=/usr/local/bin \
  && make -j"$(nproc)" comskip \
  && install -m 0755 comskip /usr/local/bin/comskip \
  && test -x /usr/local/bin/comskip \
  && mkdir -p /usr/local/share/snappier-server \
- && printf '%-16s %-15s %s %s\n' "Comskip" "GPL-2.0+" "https://github.com/erikkaashoek/Comskip" "commit $(git -C /tmp/comskip rev-parse HEAD), patched by the Dockerfile" > /usr/local/share/snappier-server/SOURCES.comskip
+ && printf '%-16s %-15s %s %s\n' "Comskip" "GPL-2.0+" "https://github.com/erikkaashoek/Comskip" "commit $(git -C /tmp/comskip rev-parse HEAD), patched by the Dockerfile (FFmpeg 8 fix, VA-API decoding)" > /usr/local/share/snappier-server/SOURCES.comskip
 
 ########################################
 # Stage 2: Common runtime base (upstream's package list, plus minisign)
@@ -277,6 +282,7 @@ RUN apt-get update \
  && rm -rf /var/lib/apt/lists/*
 COPY --from=comskip-build /usr/local/bin/comskip /usr/local/bin/comskip.real
 COPY scripts/comskip-wrapper.sh /usr/local/bin/comskip
+COPY scripts/gpu.sh /usr/local/lib/snappier/gpu.sh
 COPY comskip.ini /usr/local/etc/comskip.ini
 RUN chmod +x /usr/local/bin/comskip /usr/local/bin/comskip.real \
  && ldd /usr/local/bin/comskip.real \
@@ -286,6 +292,12 @@ RUN chmod +x /usr/local/bin/comskip /usr/local/bin/comskip.real \
 COPY tests/comskip-wrapper.test.sh /tmp/comskip-wrapper.test.sh
 RUN bash /tmp/comskip-wrapper.test.sh /usr/local/bin/comskip \
  && rm -f /tmp/comskip-wrapper.test.sh
+# [mackid1993] The build fails if the GPU split breaks: Quick Sync encoding on
+# Intel, VA-API on AMD, NVENC on NVIDIA, VA-API/NVDEC for Comskip
+# (see tests/gpu-split.test.sh).
+COPY tests/gpu-split.test.sh /tmp/gpu-split.test.sh
+RUN bash /tmp/gpu-split.test.sh /usr/local/bin/ffmpeg /usr/local/bin/comskip \
+ && rm -f /tmp/gpu-split.test.sh
 
 # [mackid1993] The source record for this image (see NOTICE): every component
 # compiled into it, with its license, repository and exact commit or release.
