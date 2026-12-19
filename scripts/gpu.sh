@@ -11,7 +11,7 @@ gpu_vendor() {
   case "${SNAPPIER_GPU:-}" in
     intel|amd|nvidia|none) echo "$SNAPPIER_GPU"; return ;;
   esac
-  if [[ -e /dev/nvidia0 ]] && ldconfig -p 2>/dev/null | grep -q 'libcuda\.so'; then
+  if [[ -e /dev/nvidia0 ]] && grep -q 'libcuda\.so' < <(ldconfig -p 2>/dev/null); then
     echo nvidia; return
   fi
   for node in /dev/dri/renderD*; do

@@ -22,7 +22,7 @@ chmod +x "$WORK/fake"
 ff() {  # vendor, ffmpeg args...  -> prints the command the wrapper ran
   local v="$1"; shift
   : > "$WORK/call"
-  SNAPPIER_GPU="$v" SNAPPIER_GPU_NODE=/dev/dri/renderD128 bash -c \
+  SNAPPIER_GPU="$v" SNAPPIER_GPU_NODE=/dev/dri/renderD128 SNAPPIER_QSV_OK="${QSV_OK:-1}" bash -c \
     'source "$1"; set +e; FFMPEG_REAL="$2"; LOG_FILE="$3/log"; shift 3; main "$@"' \
     _ "$FFW" "$WORK/fake" "$WORK" "$@" > /dev/null 2>&1
   cat "$WORK/call"
@@ -56,6 +56,21 @@ has "$c" "-c:v libx264" "no GPU"
 c=$(ff intel -i in.mkv -filter_complex "[0:v]scale=640:360[v]" -map "[v]" -c:v libx264 out.mp4)
 has "$c" "-c:v libx264" "filter_complex"
 
+c=$(QSV_OK=0 ff intel "${ENC[@]}")
+has "$c" "-c:v h264_vaapi" "intel without Quick Sync falls back to VA-API"; has "$c" "-vaapi_device" "intel fallback"
+
+c=$(ff nvidia -c:v h264 -i http://127.0.0.1:9/x.ts -c copy out.ts)
+has "$c" "-c:v h264 -i" "input-side -c:v (decoder) untouched"; hasnt "$c" "nvenc" "input-side -c:v"
+
+c=$(ff intel -c:v h264 -i in.ts -map 0 -c copy out.mkv)
+hasnt "$c" "_qsv" "input-side -c:v on a remux"
+
+c=$(ff amd -i in.mkv -vf scale=640:360 -c:v libx264 a.mp4 -vf scale=320:180 -c:v libx264 b.mp4)
+hasnt "$c" "vaapi" "amd with two encoded outputs stays on the CPU"
+
+c=$(ff amd -i in.mkv -c:v libx264 -profile:v baseline out.mp4)
+has "$c" "-profile:v constrained_baseline" "amd baseline profile"
+
 printf '#!/bin/bash\necho "$*" > "%s/cs"\nexit 0\n' "$WORK" > "$WORK/fake-cs"
 chmod +x "$WORK/fake-cs"
 cs() { : > "$WORK/cs"; SNAPPIER_GPU="$1" SNAPPIER_GPU_NODE=/dev/dri/renderD128 COMSKIP_REAL="$WORK/fake-cs" \
@@ -65,4 +80,11 @@ c=$(cs amd);    has "$c" "--vaapi --hwassist" "comskip amd"
 c=$(cs nvidia); has "$c" "--cuvid --hwassist" "comskip nvidia"
 c=$(cs none);   hasnt "$c" "--hwassist" "comskip none"
 
-echo "gpu-split test passed: Quick Sync/VA-API/NVENC encodes, copies and CPU-only untouched, Comskip VA-API/NVDEC"
+# A stopped Comskip wrapper takes its Comskip with it.
+printf '#!/bin/bash\nsleep 30\n' > "$WORK/slow-cs"; chmod +x "$WORK/slow-cs"
+SNAPPIER_GPU=none COMSKIP_REAL="$WORK/slow-cs" "$CSW" --ini=x stop-test.mkv > /dev/null 2>&1 &
+wp=$!; sleep 1
+kill -TERM "$wp"; wait "$wp" 2>/dev/null; sleep 1
+if pgrep -f "slow-cs.*stop-test.mkv" > /dev/null; then pkill -f "slow-cs.*stop-test.mkv"; fail "comskip kept running after its wrapper was stopped"; fi
+
+echo "gpu-split test passed: Quick Sync/VA-API/NVENC encodes, copies, decoders and CPU-only untouched, Intel VA-API fallback, Comskip VA-API/NVDEC, stop passed on"

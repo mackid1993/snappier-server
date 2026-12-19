@@ -98,6 +98,9 @@ install_build() {
   echo "$ver $dir" > "$CACHE/current"
   export SNAPPIER_SERVER_VERSION="$ver"
   log "running Snappier Server $ver (SNAPPIER_VERSION=$REQ)"
+  case "$ver" in
+    1.*|2.0.[0-6]-*|2.0.[0-6]) log "WARNING: $ver is older than 2.0.7; this image needs Snappier Server 2.0.7 or newer" ;;
+  esac
 }
 
 use_last() {

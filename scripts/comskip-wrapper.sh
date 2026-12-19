@@ -45,19 +45,26 @@ case " $* " in
      fi ;;
 esac
 
+# [mackid1993/snappier-server] Comskip runs as a child so a failed GPU run can be repeated on the
+# CPU; a stop signal sent to this wrapper is passed on to it, so it never keeps running alone.
+CHILD=""
+stop_child(){ [[ -n "$CHILD" ]] && kill -TERM "$CHILD" 2>/dev/null; [[ -n "$CHILD" ]] && wait "$CHILD" 2>/dev/null; exit 143; }
+trap stop_child TERM INT HUP
+run_comskip(){ "$COMSKIP_REAL" "$@" & CHILD=$!; wait "$CHILD"; local r=$?; CHILD=""; return $r; }
+
 rc=0
 if [[ -n "$GPU_ARGS" ]]; then
   echo "[comskip-wrapper] decoding on the GPU ($GPU_ARGS)"
   # shellcheck disable=SC2086
-  "$COMSKIP_REAL" $GPU_ARGS "${THREAD_ARGS[@]}" "$@"
+  run_comskip $GPU_ARGS "${THREAD_ARGS[@]}" "$@"
   rc=$?
   if [[ $rc -gt 1 ]]; then
     echo "[comskip-wrapper] GPU run failed (exit $rc), repeating on the CPU"
-    "$COMSKIP_REAL" "${THREAD_ARGS[@]}" "$@"
+    run_comskip "${THREAD_ARGS[@]}" "$@"
     rc=$?
   fi
 else
-  "$COMSKIP_REAL" "${THREAD_ARGS[@]}" "$@"
+  run_comskip "${THREAD_ARGS[@]}" "$@"
   rc=$?
 fi
 exit $rc
