@@ -4,7 +4,7 @@
 #
 #   SNAPPIER_VERSION=stable    latest stable release (default; "latest" works too)
 #   SNAPPIER_VERSION=beta      latest beta
-#   SNAPPIER_VERSION=2.0.6-15  that exact release (stable or beta)
+#   SNAPPIER_VERSION=2.0.8-2   that exact release (stable or beta; 2.0.7 or newer)
 #
 # Downloads come from snappierserver.app and are verified with the publisher's
 # minisign key before use. Builds are cached under the appdata mount, so a
@@ -30,7 +30,7 @@ case "$REQ" in
   stable|latest) MODE="stable" ;;
   beta)          MODE="beta" ;;
   [0-9]*)        MODE="pinned" ;;
-  *) log "SNAPPIER_VERSION must be stable, beta or a release like 2.0.6-15 (got '$REQ')"; exit 1 ;;
+  *) log "SNAPPIER_VERSION must be stable, beta or a release like 2.0.8-2 (got '$REQ')"; exit 1 ;;
 esac
 
 # Prints "<version> <zip url>" for the requested build, or fails.

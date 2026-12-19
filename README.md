@@ -101,7 +101,7 @@ services:
 
     environment:
       # [mackid1993] Snappier Server build, installed at container start:
-      #   stable (default), beta, or an exact release such as 2.0.6-15
+      #   stable (default), beta, or an exact release such as 2.0.8-2 (2.0.7 or newer)
       SNAPPIER_VERSION: "${SNAPPIER_VERSION:-stable}"
       TZ: "${TZ:-UTC}"
       # [mackid1993] Snappier's own settings (TV guide, remux, commercial
@@ -146,7 +146,8 @@ SNAPPIER_IMAGE_TAG=latest
 # exists.
 #   stable    latest stable release (default)
 #   beta      latest beta
-#   2.0.6-15  that exact release
+#   2.0.8-2   that exact release (2.0.7 or newer; older releases
+#             do not work with this image)
 SNAPPIER_VERSION=stable
 
 # [mackid1993] GPU acceleration (Comskip decoding, FFmpeg). Leave both unset
@@ -205,7 +206,7 @@ The settings most people change in `.env`:
 
 | Variable | Default | What it does |
 |---|---|---|
-| `SNAPPIER_VERSION` | `stable` | Which Snappier Server to run: `stable`, `beta`, or an exact release such as `2.0.6-15`. See [Versions and updates](#versions-and-updates). |
+| `SNAPPIER_VERSION` | `stable` | Which Snappier Server to run: `stable`, `beta`, or an exact release (2.0.7 or newer) such as `2.0.8-2`. See [Versions and updates](#versions-and-updates). |
 | `HOST_PORT` | `8000` | Port for the dashboard and the app. |
 | `TZ` | `UTC` | Your timezone (for example `America/New_York`), used for recording times. |
 | `DATA_DIR` | `./data` | Where settings, the guide, logs and recordings are kept. See [Your files](#your-files). |
@@ -229,8 +230,13 @@ There are two separate things to keep current:
 - `stable`: the latest stable release (recommended).
 - `beta`: the latest beta, for new features and fixes before they reach
   stable.
-- An exact release such as `2.0.6-15`: stays on that build. Use it to roll
+- An exact release such as `2.0.8-2`: stays on that build. Use it to roll
   back or to hold a version.
+
+> **This image needs Snappier Server 2.0.7 or newer.** Older releases rely on
+> helpers this image no longer carries (the metadata fixer, the catch-up
+> extension, the Comskip and catch-up stopgaps), so an exact release below
+> 2.0.7 is not supported. `stable` and `beta` are both newer.
 
 To see what is running and whether a start downloaded anything:
 
@@ -238,7 +244,7 @@ To see what is running and whether a start downloaded anything:
 docker logs snappier-server 2>&1 | grep snappier-select
 ```
 
-`running Snappier Server 2.0.6-17 (SNAPPIER_VERSION=beta)` alone means the
+`running Snappier Server 2.0.8-2 (SNAPPIER_VERSION=beta)` alone means the
 cached build started. `downloading` and `signature verified` before it mean a
 new release was installed. Downloaded builds are kept in
 `DATA_DIR/.snappier-cli` (the newest three).
@@ -357,7 +363,7 @@ services:
 
     environment:
       # [mackid1993] Snappier Server build, installed at container start:
-      #   stable (default), beta, or an exact release such as 2.0.6-15
+      #   stable (default), beta, or an exact release such as 2.0.8-2 (2.0.7 or newer)
       SNAPPIER_VERSION: "${SNAPPIER_VERSION:-stable}"
       TZ: "${TZ:-UTC}"
       # [mackid1993] Snappier's own settings (TV guide, remux, commercial
@@ -403,7 +409,8 @@ SNAPPIER_IMAGE_TAG=latest
 # exists.
 #   stable    latest stable release (default)
 #   beta      latest beta
-#   2.0.6-15  that exact release
+#   2.0.8-2   that exact release (2.0.7 or newer; older releases
+#             do not work with this image)
 SNAPPIER_VERSION=stable
 
 # [mackid1993] GPU acceleration (Comskip decoding, FFmpeg). Leave both unset
@@ -835,7 +842,7 @@ services:
   snappier-server:
     image: ghcr.io/mackid1993/snappier-server:latest
     environment:
-      SNAPPIER_VERSION: "stable"   # or "beta", or e.g. "2.0.6-15"
+      SNAPPIER_VERSION: "stable"   # or "beta", or e.g. "2.0.8-2"
     volumes:
       - ./data:/root/SnappierServer   # replaces the per-folder mounts
       - ./data/certs:/opt/SnappierServer/certs:ro

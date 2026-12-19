@@ -27,7 +27,7 @@ services:
 
     environment:
       # [mackid1993] Snappier Server build, installed at container start:
-      #   stable (default), beta, or an exact release such as 2.0.6-15
+      #   stable (default), beta, or an exact release such as 2.0.8-2 (2.0.7 or newer)
       SNAPPIER_VERSION: "${SNAPPIER_VERSION:-stable}"
       TZ: "${TZ:-UTC}"
       # [mackid1993] Snappier's own settings (TV guide, remux, commercial
