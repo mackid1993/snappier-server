@@ -480,8 +480,11 @@ main(){
     extend_live_reconnect
   fi
 
-  # Run ffmpeg as child process (not exec) so wrapper stays alive
-  # This allows Snappier to detect successful process spawn and log callbacks
+  # [mackid1993/snappier-server] FFmpeg replaces this wrapper (exec) and keeps its process id, so
+  # when Snappier stops the process it started (a recording moving on to its next part, a
+  # download cancelled), the signal reaches FFmpeg itself. Run as a child, FFmpeg outlived the
+  # stopped wrapper, reconnected and kept recording into the old part, holding a provider
+  # connection, once per part.
   if [[ "${SAW_NET_INPUT}" == "1" ]]; then
     log "Executing: ${FFMPEG_REAL} ${NET_FLAGS[*]} ${LIVE_FLAGS[*]} ${ARGS[*]}"
     if [[ ${#LIVE_FLAGS[@]} -gt 0 ]] && SHOW_END="$(recording_end_epoch "${ARGS[-1]}")"; then
@@ -489,13 +492,11 @@ main(){
       run_live_until_show_ends "${SHOW_END}"
       exit $?
     fi
-    "${FFMPEG_REAL}" "${NET_FLAGS[@]}" "${LIVE_FLAGS[@]}" "${ARGS[@]}"
-    exit $?
+    exec "${FFMPEG_REAL}" "${NET_FLAGS[@]}" "${LIVE_FLAGS[@]}" "${ARGS[@]}"
   else
     # Pure file/local remux path: no extra flags at all
     log "Executing: ${FFMPEG_REAL} ${ARGS[*]}"
-    "${FFMPEG_REAL}" "${ARGS[@]}"
-    exit $?
+    exec "${FFMPEG_REAL}" "${ARGS[@]}"
   fi
 }
 
