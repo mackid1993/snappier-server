@@ -21,10 +21,8 @@ This image runs Snappier Server in Docker on Intel/AMD (`amd64`) and ARM
   release. A restart is all it takes to update.
 - **Every download is verified** with the publisher's minisign signature
   before it runs. If the site is down, the last verified build starts.
-- **GPU acceleration for Intel, AMD and NVIDIA.** Commercial detection
-  (Comskip) decodes on the GPU through VA-API (Intel, AMD) or NVDEC
-  (NVIDIA), and any video encode goes to Quick Sync, VA-API or NVENC. See
-  [GPU acceleration](#gpu-acceleration).
+- **GPU video encoding for Intel, AMD and NVIDIA.** Any video encode goes to
+  Quick Sync, VA-API or NVENC. See [GPU acceleration](#gpu-acceleration).
 - **Works on your network out of the box:** port `8000`, reachable from the
   app, and `PUBLIC_BASE_URL` for setups behind a VPN.
 - **A fresh install just works, and keeps everything.** The whole data folder
@@ -38,14 +36,17 @@ This image runs Snappier Server in Docker on Intel/AMD (`amd64`) and ARM
   See [Recordings and outages](#recordings-and-outages).
 - **Commercial scans are finished after a restart.** A Comskip scan that a
   container stop cut short is run again at the next start.
-- **Comskip on a set number of threads.** Each commercial scan decodes on
+- **Comskip on a set number of threads.** Each commercial scan runs on
   `COMSKIP_THREADS` threads (4 unless you change it), so a scan finishes
   quickly without taking over the host. See
   [Commercial detection](#commercial-detection).
-- **A redistributable FFmpeg** (no non-free components) and a smaller image.
-- **Monthly rebuilds** on the 1st with a fresh Ubuntu base, every package
-  upgraded and the newest FFmpeg, codec libraries and Comskip, built without a
-  cache, so security fixes arrive on their own. Pull `latest` to get them.
+- **One FFmpeg, Jellyfin's.** The image runs Jellyfin's FFmpeg 8
+  (`jellyfin-ffmpeg8`, with its own Intel and AMD drivers) on Debian 13 slim,
+  and Comskip is built from upstream against Jellyfin's FFmpeg libraries.
+- **Monthly rebuilds** on the 1st with a fresh Debian base, every package
+  upgraded, the newest Jellyfin FFmpeg 8 release and the newest Comskip,
+  built without a cache, so security fixes arrive on their own. Pull
+  `latest` to get them.
 
 The original's push notifications, metadata fixer and catch-up extension are
 not included; see
@@ -151,14 +152,14 @@ SNAPPIER_IMAGE_TAG=latest
 #             do not work with this image)
 SNAPPIER_VERSION=stable
 
-# [mackid1993] GPU acceleration (Comskip decoding, FFmpeg). Leave both unset
+# [mackid1993] GPU acceleration (FFmpeg video encoding). Leave both unset
 # for CPU only.
 #   Intel or AMD: GPU_DEVICE=/dev/dri
 #   NVIDIA:       DOCKER_RUNTIME=nvidia  (needs the NVIDIA Container Toolkit)
 GPU_DEVICE=
 DOCKER_RUNTIME=
 
-# [mackid1993] Threads each Comskip scan decodes with (default 4; 0 leaves it
+# [mackid1993] Threads each Comskip scan runs on (default 4; 0 leaves it
 # to Comskip). Raise it for faster scans on a large CPU.
 #COMSKIP_THREADS=4
 
@@ -224,7 +225,7 @@ There are two separate things to keep current:
 | What | How it updates |
 |---|---|
 | **Snappier Server** (the app) | Restart the container: `docker compose restart`. It installs the newest release for your `SNAPPIER_VERSION`, or keeps the current one if nothing is newer. |
-| **The image** (Ubuntu, FFmpeg, Comskip, scripts) | Rebuilt on the 1st of each month. Update with `docker compose pull && docker compose up -d`. |
+| **The image** (Debian, FFmpeg, Comskip, scripts) | Rebuilt on the 1st of each month. Update with `docker compose pull && docker compose up -d`. |
 
 `SNAPPIER_VERSION` values:
 
@@ -409,14 +410,14 @@ SNAPPIER_IMAGE_TAG=latest
 #             do not work with this image)
 SNAPPIER_VERSION=stable
 
-# [mackid1993] GPU acceleration (Comskip decoding, FFmpeg). Leave both unset
+# [mackid1993] GPU acceleration (FFmpeg video encoding). Leave both unset
 # for CPU only.
 #   Intel or AMD: GPU_DEVICE=/dev/dri
 #   NVIDIA:       DOCKER_RUNTIME=nvidia  (needs the NVIDIA Container Toolkit)
 GPU_DEVICE=
 DOCKER_RUNTIME=
 
-# [mackid1993] Threads each Comskip scan decodes with (default 4; 0 leaves it
+# [mackid1993] Threads each Comskip scan runs on (default 4; 0 leaves it
 # to Comskip). Raise it for faster scans on a large CPU.
 #COMSKIP_THREADS=4
 
@@ -546,21 +547,20 @@ gluetun, not both.
 
 ## GPU acceleration
 
-Commercial detection is the heaviest job in this container: Comskip decodes
-every finished recording in full. With a GPU passed in, it decodes on the GPU.
-The container detects the GPU itself and uses it like this:
+The container detects the GPU itself and uses it for video encoding:
 
-| GPU | Set in `.env` | Comskip decodes with | A video encode uses |
-|---|---|---|---|
-| Intel (Broadwell and newer) | `GPU_DEVICE=/dev/dri` | VA-API | Quick Sync |
-| AMD | `GPU_DEVICE=/dev/dri` | VA-API | VA-API |
-| NVIDIA | `DOCKER_RUNTIME=nvidia` | NVDEC | NVENC |
+| GPU | Set in `.env` | A video encode uses |
+|---|---|---|
+| Intel (Broadwell and newer) | `GPU_DEVICE=/dev/dri` | Quick Sync |
+| AMD | `GPU_DEVICE=/dev/dri` | VA-API |
+| NVIDIA | `DOCKER_RUNTIME=nvidia` | NVENC |
 
-- Comskip's VA-API decoding is added by this image's build
-  (`comskip-vaapi.patch`). If a GPU run ever fails, the scan is repeated on
-  the CPU, so you never lose the markers. On a 12th-gen Intel iGPU a scan
-  used about 40% less CPU and found the same breaks to the hundredth of a
-  second.
+- Comskip runs on the CPU. On a GPU only its decoding moves, while its
+  analysis, which is most of the work, stays on the CPU and every frame is
+  copied back: measured on a 12th-gen Intel iGPU, the same CPU work per
+  frame, only slower.
+- Each GPU encoder is tried once with one frame; an encode the GPU cannot
+  do stays on the CPU.
 - Snappier Server does not re-encode video today: recording, remuxing,
   catch-up downloads and live playback copy the stream. If an FFmpeg call
   does encode video with x264 or x265, it is moved to the GPU above, with
@@ -570,8 +570,7 @@ The container detects the GPU itself and uses it like this:
 - NVIDIA needs the NVIDIA driver and the
   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
   on the host.
-- Quick Sync exists for `amd64` only; on `arm64` the image has VAAPI and
-  NVIDIA.
+- The Intel and AMD drivers come with Jellyfin's FFmpeg.
 - Recording and remuxing copy the stream without re-encoding, so they barely
   use the CPU with or without a GPU.
 
@@ -581,13 +580,6 @@ Check that the GPU works (Intel or AMD); it prints `GPU-OK`:
 docker exec snappier-server ffmpeg.real -hide_banner -loglevel error -init_hw_device vaapi=va:/dev/dri/renderD128 -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 3 -vf format=nv12,hwupload -c:v h264_vaapi -f null - && echo GPU-OK
 ```
 
-After a recording finishes, confirm Comskip used it (look for
-`decoding on the GPU`):
-
-```bash
-grep -a "comskip-wrapper" data/logs/server.log | tail -3
-```
-
 ---
 
 ## Commercial detection
@@ -595,21 +587,20 @@ grep -a "comskip-wrapper" data/logs/server.log | tail -3
 With **Enable Commercial Skipping** switched on in the dashboard's Settings,
 Comskip runs on each finished recording and writes a `.edl` file next to it
 marking the commercial breaks, which players use to skip them. It takes a few
-minutes per recording; use a GPU to take most of the load off the CPU. The
-image has its own Comskip and tuning file. To use a tuning file of your own,
+minutes per recording, on the CPU. The image has its own Comskip and tuning file. To use a tuning file of your own,
 put it in the data folder and set `COMSKIP_INI` in `.env` to its path inside
 the container (the data folder is `/root/SnappierServer` there).
 
-Each scan decodes on 4 threads. To change that, set `COMSKIP_THREADS` in
+Each scan runs on 4 threads. To change that, set `COMSKIP_THREADS` in
 `.env` (for example `COMSKIP_THREADS=8` for a faster scan on a large CPU, or
-`2` on a small one; `0` leaves it to Comskip) and recreate the container. It
-applies on the GPU as well: with a GPU passed in, the threads feed the GPU
-decoder.
+`2` on a small one; `0` leaves it to Comskip) and recreate the container.
 
 Snappier Server starts the scan when a recording ends and does not start it
 again after a restart. If the container is stopped in the middle of a scan,
 this image runs that scan again about a minute after the next start
-(`logs/comskip_resume.log` in the data folder says what it picked up).
+(`logs/comskip_resume.log` in the data folder says what it picked up). Each
+recording is retried once only (`Recordings/.comskip-resume-done`), since a
+scan that finds no commercials leaves the same traces as a cut-off one.
 
 ---
 
@@ -769,8 +760,8 @@ docker compose up -d
 Compose uses the image you built as long as you don't run
 `docker compose pull`.
 
-The FFmpeg stage compiles the newest FFmpeg release and checks its signature;
-pass `--build-arg FFMPEG_VERSION=9.1` (or another release) to build that one.
+The build installs the newest `jellyfin-ffmpeg8` from Jellyfin's apt
+repository and compiles upstream Comskip against it.
 
 </details>
 
@@ -782,7 +773,7 @@ the settings a setup needs. These are also read if you add them to `.env`:
 
 | Variable | Default | What it does |
 |---|---|---|
-| `COMSKIP_THREADS` | `4` | Threads each commercial scan decodes with, on the GPU or the CPU. `0` leaves it to Comskip. See [Commercial detection](#commercial-detection). |
+| `COMSKIP_THREADS` | `4` | Threads each commercial scan runs on. `0` leaves it to Comskip. See [Commercial detection](#commercial-detection). |
 | `COMSKIP_INI` | the image's own file | A Comskip tuning file of your own. See [Commercial detection](#commercial-detection). |
 | `SNAPPIER_GPU` | detected | `intel`, `amd`, `nvidia` or `none`, for a host where the GPU detection guesses wrong. `none` keeps everything on the CPU. See [GPU acceleration](#gpu-acceleration). |
 | `SNAPPIER_GPU_NODE` | first render node | The `/dev/dri/renderD*` node to use when the host passes in more than one. |
@@ -851,12 +842,11 @@ the lines from [GPU acceleration](#gpu-acceleration).
 
 ### What changed from the original, file by file
 
-- **Dockerfile:** no Snappier Server built in; the newest FFmpeg release
-  (signature-checked) built with the
-  same options minus `--enable-nonfree` and `libfdk_aac` (an FFmpeg build with
-  those may not be redistributed), plus VAAPI, Quick Sync and NVENC/NVDEC;
-  Intel and AMD GPU drivers; only FFmpeg's programs copied into the image;
-  the static libraries current Ubuntu needs to build it.
+- **Dockerfile:** no Snappier Server built in; Debian 13 slim instead of
+  Ubuntu; Jellyfin's FFmpeg 8 package (`jellyfin-ffmpeg8`, redistributable,
+  with Quick Sync, VA-API and NVENC and its own GPU drivers) instead of
+  compiling FFmpeg, x264, x265, libvpx and opus; upstream Comskip compiled
+  against Jellyfin's FFmpeg libraries, so the image has one FFmpeg.
 - **`snappier-select.sh`** (new): installs the build chosen by
   `SNAPPIER_VERSION`, verifies it, caches it, then starts the original
   entrypoint.
@@ -895,8 +885,8 @@ the lines from [GPU acceleration](#gpu-acceleration).
 - **Host FFmpeg mode removed:** `docker-compose.host-ffmpeg.yml`,
   `ffmpeg-host-shim.sh`, `ffprobe-wrapper.sh` and the `USE_HOST_FFMPEG` build
   argument. The image always uses the FFmpeg it builds.
-- **`scripts/comskip-wrapper.sh`:** decodes on an Intel or NVIDIA GPU when one
-  is present, with a CPU retry.
+- **`scripts/comskip-wrapper.sh`:** sets Comskip's thread count
+  (`COMSKIP_THREADS`) and runs Comskip on the CPU.
 - **`scripts/comskip_resume.sh`** (new): runs again the commercial scans a
   container stop cut short.
 - **`docker-compose.yml`, `docker-compose.vpn.yml`, `example.env`,
@@ -927,7 +917,7 @@ mackid1993's work in this repository is under the [0BSD license](LICENSE):
 use it for anything, with no conditions, provided as is with no warranty and
 no liability. The files from RyDizz214's repository (see [`UPSTREAM`](UPSTREAM)),
 Snappier Server itself (see <https://snappierserver.app>) and the third-party
-software in the image (FFmpeg, x264, x265, Comskip and others) remain under
+software in the image (Jellyfin's FFmpeg, Comskip and others) remain under
 their own licenses; [NOTICE](NOTICE) lists what the license covers. Each
 image records the exact source of everything compiled into it in
 `/usr/share/doc/snappier-server/SOURCES` (see NOTICE).

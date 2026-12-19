@@ -10,13 +10,18 @@
 #
 # Runs once per container start, after the server is up: each such recording is scanned again, one at a
 # time, with the same program and settings file the server uses.
+#
+# A scan that finds no commercials also leaves an empty .txt and no .edl, so each recording is retried
+# once only: its name is kept in Recordings/.comskip-resume-done, and names of recordings that no longer
+# exist are dropped from that list.
 set -u
 
 RECORDINGS_DIR="/root/SnappierServer/Recordings"
 CONFIG_FILE="/root/SnappierServer/config.json"
 COMSKIP_BIN="${COMSKIP_PATH:-/usr/local/bin/comskip}"
 COMSKIP_INI_FILE="${COMSKIP_INI:-/usr/local/etc/comskip.ini}"
-DELAY=60
+DELAY="${COMSKIP_RESUME_DELAY:-60}"
+DONE_FILE="$RECORDINGS_DIR/.comskip-resume-done"
 
 log(){ printf '[comskip-resume] %s %s\n' "$(date -u +%FT%TZ)" "$*"; }
 
@@ -41,9 +46,18 @@ sleep "$DELAY"
 
 found=0
 shopt -s nullglob
+touch "$DONE_FILE" 2>/dev/null
+# Forget recordings that are gone.
+if [[ -s "$DONE_FILE" ]]; then
+  while IFS= read -r n; do if [[ -e "$RECORDINGS_DIR/$n" ]]; then printf '%s\n' "$n"; fi; done < "$DONE_FILE" > "$DONE_FILE.tmp" \
+    && mv -f "$DONE_FILE.tmp" "$DONE_FILE"
+fi
 for f in "$RECORDINGS_DIR"/*.mkv "$RECORDINGS_DIR"/*.ts "$RECORDINGS_DIR"/*.mp4; do
   base="${f%.*}"
   [[ -e "${base}.txt" && ! -s "${base}.txt" && ! -e "${base}.edl" ]] || continue
+  if grep -qxF -- "$(basename "$f")" "$DONE_FILE" 2>/dev/null; then
+    continue
+  fi
   if busy "$f"; then
     log "skipping $(basename "$f"): it is still being worked on"
     continue
@@ -53,6 +67,7 @@ for f in "$RECORDINGS_DIR"/*.mkv "$RECORDINGS_DIR"/*.ts "$RECORDINGS_DIR"/*.mp4;
   started=$(date +%s)
   nice -n 10 "$COMSKIP_BIN" --ini="$COMSKIP_INI_FILE" "$f" >/dev/null 2>&1
   rc=$?
+  basename "$f" >> "$DONE_FILE"
   took=$(( $(date +%s) - started ))
   case $rc in
     0) log "done in ${took}s, commercials marked: $(basename "$f")" ;;

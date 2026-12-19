@@ -11,11 +11,11 @@ It does not apply to:
   work, published without a license, and remain under his copyright.
 - Snappier Server, which the container downloads from snappierserver.app at
   start-up and which is under its own license.
-- Third-party software built into the image, under its own licenses: FFmpeg
-  (GPL-3.0 or later, as configured here), x264, x265 and Comskip (GPL-2.0 or
-  later), libvpx and Opus (BSD-3-Clause), nv-codec-headers (MIT), and the
-  Ubuntu packages (their respective licenses, in /usr/share/doc inside the
-  image).
+- Third-party software in the image, under its own licenses: Jellyfin's
+  FFmpeg (jellyfin-ffmpeg8, GPL-3.0 or later; source at
+  github.com/jellyfin/jellyfin-ffmpeg), Comskip (GPL-2.0 or later, compiled
+  here), and the Debian packages (their respective licenses, in
+  /usr/share/doc inside the image).
 
 Source code for the software compiled into the image
 
@@ -27,12 +27,11 @@ source it was built from in
 
 which lists every compiled component with its license, its public
 repository or release URL, and the exact commit or release used, plus the
-commit of this repository whose Dockerfile configured (and, for Comskip,
-patched) it. To read it:
+commit of this repository whose Dockerfile built it. To read it:
 
     docker run --rm --entrypoint cat ghcr.io/mackid1993/snappier-server:latest /usr/share/doc/snappier-server/SOURCES
 
 The corresponding source is available from those repositories at those
-commits, and from this repository for the build recipe and patch. If a
+commits, and from this repository for the build recipe. If a
 listed source ever becomes unavailable upstream, open an issue on
 github.com/mackid1993/snappier-server and it will be provided.

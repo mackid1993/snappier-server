@@ -5,7 +5,7 @@
 #   FFmpeg video encodes go to Quick Sync (Intel), VA-API (AMD) or NVENC (NVIDIA)
 #   with x264-only options translated, and copies, CPU-only hosts and
 #   -filter_complex commands are left alone;
-#   Comskip decodes with --vaapi on Intel and AMD and --cuvid on NVIDIA.
+#   Comskip gets no GPU options on any vendor (it decodes on the CPU).
 #
 # Usage: gpu-split.test.sh [ffmpeg wrapper] [comskip wrapper]
 
@@ -81,10 +81,9 @@ printf '#!/bin/bash\necho "$*" > "%s/cs"\nexit 0\n' "$WORK" > "$WORK/fake-cs"
 chmod +x "$WORK/fake-cs"
 cs() { : > "$WORK/cs"; SNAPPIER_GPU="$1" SNAPPIER_GPU_NODE=/dev/dri/renderD128 COMSKIP_REAL="$WORK/fake-cs" \
        "$CSW" --ini=x a.mkv > /dev/null 2>&1; cat "$WORK/cs"; }
-c=$(cs intel);  has "$c" "--vaapi --hwassist" "comskip intel"
-c=$(cs amd);    has "$c" "--vaapi --hwassist" "comskip amd"
-c=$(cs nvidia); has "$c" "--cuvid --hwassist" "comskip nvidia"
-c=$(cs none);   hasnt "$c" "--hwassist" "comskip none"
+for v in intel amd nvidia none; do
+  c=$(cs $v); hasnt "$c" "--hwassist" "comskip $v (Comskip decodes on the CPU)"; has "$c" "--ini=x a.mkv" "comskip $v arguments"
+done
 
 # A stopped Comskip wrapper takes its Comskip with it.
 printf '#!/bin/bash\nsleep 30\n' > "$WORK/slow-cs"; chmod +x "$WORK/slow-cs"
@@ -93,4 +92,4 @@ wp=$!; sleep 1
 kill -TERM "$wp"; wait "$wp" 2>/dev/null; sleep 1
 if pgrep -f "slow-cs.*stop-test.mkv" > /dev/null; then pkill -f "slow-cs.*stop-test.mkv"; fail "comskip kept running after its wrapper was stopped"; fi
 
-echo "gpu-split test passed: Quick Sync/VA-API/NVENC encodes, copies, decoders and CPU-only untouched, Intel VA-API fallback, CPU fallback, Comskip VA-API/NVDEC, stop passed on"
+echo "gpu-split test passed: Quick Sync/VA-API/NVENC encodes, copies, decoders and CPU-only untouched, Intel VA-API fallback, CPU fallback, Comskip on the CPU, stop passed on"

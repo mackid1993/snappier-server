@@ -50,11 +50,8 @@ resolve() {
       [ -n "$v" ] || return 1
       echo "$v $SITE/betaFiles/v$v/snappier-server-cli-v$v-$ARCH.zip" ;;
     stable)
-      curl -fsSL -m 30 "$SITE/latest.json" | python3 -c '
-import json, sys
-os_, arch = sys.argv[1].split("-")
-j = json.load(sys.stdin)
-print(j["version"], j["cli"][os_][arch]["url"])' "$ARCH" ;;
+      curl -fsSL -m 30 "$SITE/latest.json" | jq -er --arg os "${ARCH%%-*}" --arg arch "${ARCH#*-}" \
+        '"\(.version) \(.cli[$os][$arch].url)"' ;;
   esac
 }
 
