@@ -213,7 +213,7 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
     libssl3t64 \
     libxcb1 libxcb-shm0 libxcb-shape0 libxcb-xfixes0 \
     libx11-6 libxext6 libxrender1 libxfixes3 libxi6 libxrandr2 \
-    libnuma1 libstdc++6 \
+    libnuma1 libstdc++6 libatomic1 libbz2-1.0 zlib1g \
     libass9 libfreetype6 libfribidi0 libharfbuzz0b libfontconfig1 libpng16-16t64 \
     fonts-dejavu-core \
  && rm -rf /var/lib/apt/lists/*
@@ -228,7 +228,7 @@ RUN apt-get update && apt-get upgrade -y && apt-get install -y --no-install-reco
 RUN arch="$(dpkg --print-architecture)"; extra=""; \
     if [ "$arch" = "amd64" ]; then extra="intel-media-va-driver-non-free i965-va-driver libvpl2 libmfx-gen1.2"; fi; \
     apt-get update && apt-get install -y --no-install-recommends \
-      libva2 libva-drm2 libdrm2 mesa-va-drivers $extra \
+      libva2 libva-drm2 libva-x11-2 libdrm2 mesa-va-drivers $extra \
  && rm -rf /var/lib/apt/lists/*
 ENV NVIDIA_VISIBLE_DEVICES=all \
     NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
