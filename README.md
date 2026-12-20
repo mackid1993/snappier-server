@@ -1,227 +1,1214 @@
-# Snappier Server for Docker (unofficial community image)
+# Snappier Server for Docker
 
-**This is an unofficial, community-maintained image. Snappier is not affiliated
-with this package and will *not* provide support for it.**
+> **This is an unofficial, community-maintained image. It is not affiliated with, endorsed by, or supported by
+> Snappy Code, the developer of Snappier IPTV and Snappier Server. Please do not contact Snappy Code about this
+> image. The image downloads and runs the official Snappier Server release and changes nothing in it.**
+>
+> **It is a personal project, shared as is, with no support. Issues, questions, feature requests and pull requests
+> are not accepted (see [CONTRIBUTING.md](CONTRIBUTING.md)). Everything needed to run it is in this README.**
 
-[Snappier Server](https://snappierserver.app) is the companion server for the
-**Snappier IPTV** app on Apple TV, iPhone and iPad. It records, gathers your
-channels, films and shows into one playlist, and supplies the TV guide. You
-watch in the app; the server's web dashboard is for setup and management.
+[Snappier Server](https://snappierserver.app) is the companion server for the **Snappier IPTV** app on Apple TV,
+iPhone and iPad. It handles recordings, combines your channels, films and series into one playlist, and supplies the
+TV guide. This image runs it in Docker on `amd64` and `arm64`.
 
-This image runs Snappier Server in Docker on Intel/AMD (`amd64`) and ARM
-(`arm64`). It is built on
-[RyDizz214/snappier-server-docker](https://github.com/RyDizz214/snappier-server-docker)
-(see [Credits](#credits-and-thanks)).
+> [!IMPORTANT]
+> **Before you start: set `HOST_IP`.**
+> Until `HOST_IP` in `.env` is set to this machine's LAN IP, the server is reachable **only from the machine itself**,
+> and the Snappier IPTV app on your Apple TV, iPhone or iPad cannot connect.
+> To find the LAN IP, run `hostname -I` on Linux, or look it up in your router's client list or your NAS's network
+> settings. Then set it, for example `HOST_IP=192.168.1.50`.
+> At every start, the top of `docker logs snappier-server` prints the address to use
+> (`Dashboard and app address: ...`), with a note when only this machine can connect.
+> See [Who can reach the server](#who-can-reach-the-server) for the other choices.
 
-## What this image adds
+## Contents
 
-- **Always the latest Snappier release, no image update needed.** The image
-  doesn't contain Snappier Server. On every start it installs the release you
-  choose (`stable`, `beta` or an exact version) from snappierserver.app. A
-  build is downloaded once; later starts reuse it until there is a newer
-  release. A restart is all it takes to update.
-- **Every download is verified** with the publisher's minisign signature
-  before it runs. If the site is down, the last verified build starts.
-- **GPU video encoding for Intel, AMD and NVIDIA.** Any video encode goes to
-  Quick Sync, VA-API or NVENC. See [GPU acceleration](#gpu-acceleration).
-- **Works on your network out of the box:** port `8000`, reachable from the
-  app, and `PUBLIC_BASE_URL` for setups behind a VPN.
-- **A fresh install just works, and keeps everything.** The whole data folder
-  is mounted, so nothing Snappier writes is lost on a re-create (guide
-  catalog, metadata database, settings). Mounting `config.json` on its own
-  makes Docker create a directory on a fresh install, and the server
-  restart-loops.
-- **The server's own recording behavior.** FFmpeg gets exactly the network
-  and reconnect options Snappier Server passes; the image adds none, so a
-  recording behaves as Snappier designed it.
-- **Commercial scans are finished after a restart.** A Comskip scan that a
-  container stop cut short is run again at the next start.
-- **Comskip on a set number of threads.** Each commercial scan runs on
-  `COMSKIP_THREADS` threads (4 unless you change it), so a scan finishes
-  quickly without taking over the host. See
-  [Commercial detection](#commercial-detection).
-- **One FFmpeg, Jellyfin's.** The image runs Jellyfin's FFmpeg 8
-  (`jellyfin-ffmpeg8`, with its own Intel and AMD drivers) on Debian 13 slim,
-  and Comskip is built from upstream against Jellyfin's FFmpeg libraries.
-- **Monthly rebuilds** on the 1st with a fresh Debian base, every package
-  upgraded, the newest Jellyfin FFmpeg 8 release and the newest Comskip,
-  built without a cache, so security fixes arrive on their own. Pull
-  `latest` to get them.
+- [Features](#features)
+- [Install](#install)
+- [Choosing PUID and PGID](#choosing-puid-and-pgid)
+- [Who can reach the server](#who-can-reach-the-server)
+- [VPN (optional)](#vpn-optional)
+- [Versions and updates](#versions-and-updates)
+- [Your files](#your-files)
+- [GPU acceleration](#gpu-acceleration)
+- [Commercial detection](#commercial-detection)
+- [On a VPS](#on-a-vps)
+- [Everyday commands](#everyday-commands)
+- [Troubleshooting](#troubleshooting)
+- [Advanced](#advanced)
+- [License](#license)
+- [Thanks](#thanks)
 
-The original's push notifications, metadata fixer and catch-up extension are
-not included; see
-[what changed](#what-changed-from-the-original-file-by-file).
+---
+
+## Features
+
+- **You choose the Snappier Server build at runtime.** `SNAPPIER_VERSION` takes `stable`, `beta` or an exact release
+  (2.0.7 or newer). The build is downloaded at start, checked against the publisher's minisign signature, and cached.
+  If the download site is down, the last verified build starts. Releases older than 2.0.7 are refused.
+- **Debian 13 (trixie) slim base.** Jellyfin's FFmpeg 8 (`jellyfin-ffmpeg8`) is the only FFmpeg in the image and is
+  updated with every image build. Comskip is built from upstream source against Jellyfin's FFmpeg.
+- **GPU support for Intel, AMD and NVIDIA.** Video encodes go to Quick Sync (Intel), VA-API (AMD) or NVENC (NVIDIA).
+  Each encoder is tested once with a single frame, and an encode the GPU cannot do stays on the CPU. Comskip decodes
+  with Quick Sync on Intel and NVDEC on NVIDIA; a GPU scan that fails is run again on the CPU. On AMD, Comskip runs on
+  the CPU. Stream copies never touch the GPU, and that covers everything Snappier Server does today: recording,
+  remuxing and catch-up.
+- **Comskip thread count** set with `COMSKIP_THREADS` (default 4).
+- **Interrupted commercial scans are finished.** Snappier Server only starts a scan when a recording finishes, so a
+  scan cut short by a container stop would never complete. This image runs it again at the next start. Each
+  recording is retried once.
+- **Safer conversion to `.mkv`.** A recording is first converted in one stream-copy run that keeps the original audio.
+  If that fails, it runs once more with the audio re-encoded to AAC and every other stream copied, keeping audio and
+  video in sync. Free disk space is checked against the recording's size before starting, and half-written files are
+  removed. Provider logins in the command lines are masked in `logs/ffmpeg_wrapper.log`.
+- **Not root.** The server runs as `PUID`:`PGID` (default `1000`:`1000`). At every start, ownership in the data folder
+  is checked and fixed, then a write test runs. The user joins the group that owns `/dev/dri`.
+- **Closed by default.** The port is published only on `127.0.0.1` until you set `HOST_IP`. This matters because
+  Docker's published ports bypass `ufw`.
+- **Optional memory limit** with `MEM_LIMIT`, off by default.
+- **Optional VPN setup** with gluetun: all of Snappier's traffic goes through the tunnel.
+- **Clean `docker logs`.** Each start prints one short summary (user and permissions, Snappier Server version and
+  update status, the address to connect to), and health check lines and per-provider guide fetch lines are filtered
+  out of the server's output.
+- **Monthly rebuilds** on the 1st of each month, without a build cache and with every package upgraded. Nothing is
+  pinned below a major version. Build-time tests fail the build if the wrappers, the helpers or the start-up script
+  misbehave.
 
 ---
 
 ## Install
 
-You need Docker with Docker Compose v2
-([install Docker](https://docs.docker.com/engine/install/)).
+This is the setup without a VPN. For the VPN setup, see [VPN (optional)](#vpn-optional); it replaces this one.
 
-There are two setups. Each is complete on its own: one compose file and its
-own `.env`. Pick one:
+You need Docker with Docker Compose v2 ([install Docker](https://docs.docker.com/engine/install/)).
 
-- **Without a VPN** (below).
-- **[With a VPN](#vpn-optional)**, where all of Snappier's traffic goes
-  through gluetun.
-
-1. Make a folder named `snappier-server` and save these two files in it.
-   Every setting has a default, so neither needs editing to start. Keep
-   `.env` private (`chmod 600 .env`).
-
-<details>
-<summary><code>docker-compose.yml</code></summary>
-
-```yaml
-########################################
-# Snappier Server, without a VPN
-#
-# Save this file and .env in one folder, then run: docker compose up -d
-# For the VPN setup use docker-compose.vpn.yml with its own .env instead.
-#
-# Pulls the pre-built multi-arch image from GHCR.
-########################################
-
-services:
-  snappier-server:
-    image: ghcr.io/mackid1993/snappier-server:${SNAPPIER_IMAGE_TAG:-latest}
-    container_name: snappier-server
-    restart: unless-stopped
-
-    # [mackid1993] GPU acceleration (see "GPU acceleration" in the README).
-    runtime: ${DOCKER_RUNTIME:-runc} # NVIDIA only. Set DOCKER_RUNTIME=nvidia. Requires the NVIDIA driver and NVIDIA Container Toolkit on the host
-    devices:
-      - ${GPU_DEVICE:-/dev/null} # Intel or AMD only. Set GPU_DEVICE=/dev/dri. The default /dev/null always exists and does nothing
-
-    ports:
-      # [mackid1993] On your network, so the Snappier IPTV app can reach it
-      - "${HOST_PORT:-8000}:8000"
-
-    env_file:
-      - .env
-
-    environment:
-      # [mackid1993] Snappier Server build, installed at container start:
-      #   stable (default), beta, or an exact release such as 2.0.8-2 (2.0.7 or newer)
-      SNAPPIER_VERSION: "${SNAPPIER_VERSION:-stable}"
-      TZ: "${TZ:-UTC}"
-      # [mackid1993] Snappier's own settings (TV guide, remux, commercial
-      # detection, download limits) are set in its dashboard and kept in
-      # config.json. They are not passed in here.
-
-    volumes:
-      # [mackid1993] The whole data folder (config.json, PVR, epg, logs,
-      # Recordings, Movies, TVSeries, the Xtream catalog and the downloaded
-      # Snappier builds in .snappier-cli). Defaults to ./data beside this
-      # file; override DATA_DIR in .env. Mounting config.json on its own, as
-      # the original does, makes Docker create a directory on a fresh install
-      # and the server restart-loops.
-      - ${DATA_DIR:-./data}:/root/SnappierServer
-      - ${DATA_DIR:-./data}/certs:/opt/SnappierServer/certs:ro
-
-networks:
-  default:
-    enable_ipv6: false
-```
-
-</details>
-
-<details>
-<summary><code>.env</code></summary>
-
-```sh
-# ============================================================
-# Snappier Server — .env for docker-compose.yml (no VPN)
-#
-# Save as .env next to docker-compose.yml. Nothing here is required for
-# first boot; Snappier comes up with safe defaults.
-# ============================================================
-
-# ---------- Image ----------
-# Which pre-built image tag to pull from GHCR ("latest" for always-current).
-SNAPPIER_IMAGE_TAG=latest
-
-# [mackid1993] Snappier Server build, downloaded and signature-checked at
-# container start. A build is downloaded once and cached in
-# $DATA_DIR/.snappier-cli; later starts only download when a newer release
-# exists.
-#   stable    latest stable release (default)
-#   beta      latest beta
-#   2.0.8-2   that exact release (2.0.7 or newer; older releases
-#             do not work with this image)
-SNAPPIER_VERSION=stable
-
-# [mackid1993] GPU acceleration (FFmpeg video encoding). Leave both unset
-# for CPU only.
-#   Intel or AMD: GPU_DEVICE=/dev/dri
-#   NVIDIA:       DOCKER_RUNTIME=nvidia  (needs the NVIDIA Container Toolkit)
-GPU_DEVICE=
-DOCKER_RUNTIME=
-
-# [mackid1993] Threads each Comskip scan runs on (default 4; 0 leaves it
-# to Comskip). Raise it for faster scans on a large CPU.
-#COMSKIP_THREADS=4
-
-# ---------- Core ----------
-# [mackid1993] Port for the web UI and the Snappier IPTV app, on your network
-# (the container always listens on 8000).
-HOST_PORT=8000
-
-# IANA timezone. See: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones
-# Leave as UTC if unsure.
-TZ=UTC
-
-# [mackid1993] The user the server runs as, and owner of everything it writes.
-# 99:100 is Unraid's nobody:users; elsewhere use your own (run `id`), for
-# example 1000:1000. UMASK 0000 lets recordings be deleted over SMB.
-PUID=99
-PGID=100
-UMASK=0000
-
-# API token. LEAVE BLANK — Snappier auto-generates one on first launch and
-# stores it in data/config.json. Find it in the Dashboard Settings or in
-# config.json after the container starts.
-#
-# Only set this if you want to PIN a specific token across rebuilds.
-# Setting it here will overwrite whatever Snappier generates.
-SNAPPIER_API_TOKEN=
-
-# Host directory holding all persistent data (recordings, movies, series, epg,
-# logs, config). Will be created on first boot. Relative paths are resolved
-# against the directory containing docker-compose.yml.
-DATA_DIR=./data
-```
-
-</details>
-
-2. In that folder, start it:
+1. Make a folder, for example `snappier-server`.
+2. Save `docker-compose.yml` in it, and save `example.env` in it as `.env`. Both files are below.
+3. Edit `.env`:
+   - Set `HOST_IP` to this machine's LAN IP (see the note at the top, and
+     [Who can reach the server](#who-can-reach-the-server)).
+   - Set `PUID` and `PGID` for your platform (see [Choosing PUID and PGID](#choosing-puid-and-pgid)). Unraid users
+     need `99` and `100`.
+   - Everything else has a working default.
+   - Keep the file private: `chmod 600 .env`.
+4. In that folder, start it:
 
    ```bash
    docker compose up -d
    ```
 
-3. Open **`http://<docker-host-ip>:8000`** in a browser. The dashboard walks
-   you through adding your IPTV provider and connecting the Snappier IPTV
-   app, which uses the same address.
+5. Open `http://<HOST_IP>:8000` in a browser and follow the first-run wizard. The Snappier IPTV app connects to the
+   same address. `docker logs snappier-server` shows it too, on the `Dashboard and app address:` line.
+6. In the dashboard's **Settings**, switch on what you want: **Enable EPG** for the TV guide, **Enable Remux** to save
+   recordings as `.mkv`, and **Enable Commercial Skipping**. These are Snappier Server's own settings. They are kept in
+   `config.json` in the data folder, not in `.env`.
 
-4. In the dashboard's **Settings**, switch on what you want: **Enable EPG**
-   for the TV guide, **Enable Remux** to save recordings as `.mkv`, and
-   **Enable Commercial Skipping**. These are Snappier's own settings. They
-   are saved in `config.json` in the data folder and survive updates; they
-   are not set in `.env`.
+<details>
+<summary><code>docker-compose.yml</code></summary>
 
-The settings most people change in `.env`:
+```yaml
+# Snappier Server in Docker, without a VPN.
+#
+# You do not need to edit this file. Every setting lives in .env next to it:
+#   1. Save this file and example.env in one folder, and rename example.env to .env (with the dot).
+#   2. Set HOST_IP in .env (the one setting everyone must set), then anything else you want to change.
+#   3. Start it from that folder:  docker compose up -d
+# Want Snappier's traffic to go through a VPN? Use docker-compose.vpn.yml with example.vpn.env instead.
 
-| Variable | Default | What it does |
-|---|---|---|
-| `SNAPPIER_VERSION` | `stable` | Which Snappier Server to run: `stable`, `beta`, or an exact release (2.0.7 or newer) such as `2.0.8-2`. See [Versions and updates](#versions-and-updates). |
-| `HOST_PORT` | `8000` | Port for the dashboard and the app. |
-| `TZ` | `UTC` | Your timezone (for example `America/New_York`), used for recording times. |
-| `DATA_DIR` | `./data` | Where settings, the guide, logs and recordings are kept. See [Your files](#your-files). |
-| `GPU_DEVICE` / `DOCKER_RUNTIME` | empty | GPU acceleration. See [GPU acceleration](#gpu-acceleration). |
+services:
+  snappier-server: # The compose file stays as is; your values go in .env (or the Environment variables section of Portainer).
+    image: ghcr.io/mackid1993/snappier-server:${SNAPPIER_IMAGE_TAG:-latest} # latest follows every new build. Set SNAPPIER_IMAGE_TAG to a dated tag (YYYY.MM.DD-N) to stay on one build
+    container_name: snappier-server
+    restart: unless-stopped # Comes back by itself after a crash or a reboot, unless you stopped it on purpose
+
+    # ── Graphics card (optional) ────────────────────────────────────────────
+    runtime: ${DOCKER_RUNTIME:-runc} # NVIDIA only: set DOCKER_RUNTIME=nvidia. Needs the NVIDIA driver and the NVIDIA Container Toolkit on the host. Left alone it is Docker's normal runtime, runc
+    devices:
+      - ${GPU_DEVICE:-/dev/null} # Intel or AMD only: set GPU_DEVICE=/dev/dri. Left alone it hands over /dev/null, which every system has and which does nothing
+
+    # ── Network ─────────────────────────────────────────────────────────────
+    ports:
+      - "${HOST_IP:-127.0.0.1}:${HOST_PORT:-8000}:8000" # HOST_IP is the address this machine opens the port on. Left alone it is 127.0.0.1, so ONLY this machine can connect and the Snappier IPTV app cannot. Set it to this machine's LAN IP in .env. Snappier always listens on 8000 inside
+
+    # ── Memory (optional) ───────────────────────────────────────────────────
+    mem_limit: ${MEM_LIMIT:-0} # Set MEM_LIMIT (for example 8g) to cap the container's memory. 0 or empty means no limit. Hitting the cap stops the container, recordings included
+
+    # ── Settings ────────────────────────────────────────────────────────────
+    env_file:
+      - .env # Every line of .env reaches the container, so any setting described there works without touching this file
+    environment:
+      SNAPPIER_VERSION: "${SNAPPIER_VERSION:-stable}" # Which Snappier Server is downloaded and run at each start: stable (the default), beta, or an exact release such as 2.0.8-2 (2.0.7 or newer)
+      TZ: "${TZ:-UTC}" # Your time zone, for example America/New_York. Recording times follow it. Left alone it is UTC
+      PUID: "${PUID:-1000}" # The user Snappier Server runs as and that owns its files. Left alone it is 1000, the first user on most Linux systems. Unraid is 99
+      PGID: "${PGID:-1000}" # The group that goes with PUID. Left alone it is 1000. Unraid is 100
+      # ── NVIDIA GPU ──────────────────────────────────────────────────────────
+      # Only with DOCKER_RUNTIME=nvidia and the NVIDIA Container Toolkit on the host.
+      NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-void}" # Which NVIDIA GPU the container gets: all, or one GPU's UUID from nvidia-smi -L. Left alone it is void (no GPU)
+      NVIDIA_DRIVER_CAPABILITIES: "${NVIDIA_DRIVER_CAPABILITIES:-compute,video,utility}" # Driver parts passed in. video is what NVENC and NVDEC need. Left alone it is compute,video,utility
+      # Snappier's own settings (guide, recordings, commercial detection and so on) are made in its dashboard and saved in config.json, not here.
+
+    # ── Storage ─────────────────────────────────────────────────────────────
+    volumes:
+      - ${DATA_DIR:-./data}:/root/SnappierServer # Everything Snappier keeps: config.json, guide, logs, Recordings, Movies, TVSeries and the downloaded server builds. Left alone it is a data folder next to this file. Created on first start
+      - ${DATA_DIR:-./data}/certs:/opt/SnappierServer/certs:ro # A certs folder inside DATA_DIR, read-only to the container. An empty folder is fine
+
+networks:
+  default:
+    enable_ipv6: false # IPv4 only on this stack's network. Leave as is
+```
+
+</details>
+
+<details>
+<summary><code>.env</code> (saved from <code>example.env</code>)</summary>
+
+```sh
+# =====================================================================================================
+# Snappier Server settings for docker-compose.yml (Snappier Server without a VPN)
+# =====================================================================================================
+# How to use this file:
+#   1. Save it in the same folder as docker-compose.yml and name it exactly .env (with the dot).
+#   2. Set HOST_IP below. The app cannot connect until you do.
+#   3. Set PUID and PGID for your system, and TZ. Every other line works as it is.
+#   4. Start the server from that folder with:  docker compose up -d
+#   5. In the Snappier IPTV app, add the server as http://<HOST_IP>:<HOST_PORT>, for example
+#      http://192.168.1.50:8000 . The top of  docker logs snappier-server  prints this address.
+#
+# This is the only file you edit; docker-compose.yml stays as it is.
+# Lines marked [REQUIRED] need a value from you. Any other line left empty uses its Default.
+# Put each value right after the = sign, with no quotes and nothing after it: a # after a value
+# becomes part of the value. After changing this file, run  docker compose up -d  again.
+# =====================================================================================================
+
+
+# #####################################################################################################
+# PART 1: network (start here)
+# #####################################################################################################
+
+# ----- HOST_IP  [REQUIRED] ---------------------------------------------------------------------------
+# !!! THE SNAPPIER IPTV APP WILL NOT CONNECT UNTIL YOU SET THIS TO THIS MACHINE'S IP ADDRESS. !!!
+# Left empty, the port opens on 127.0.0.1 only, so the Apple TV, iPhone and iPad apps cannot reach the
+# server; only programs running on this machine can.
+# Pick one:
+#   your LAN IP     the usual choice, for example 192.168.1.50: every device on your home network can
+#                   connect. Find it with  hostname -I  on Linux, in your router's device list, or in
+#                   your NAS's network settings.
+#   a Tailscale IP  only devices on your tailnet can connect, for example 100.64.0.7.
+#   0.0.0.0         every address this machine has, a public one included. Ports published by Docker
+#                   are not blocked by ufw or firewalld, so this can expose the server to the internet.
+#   empty           this machine only. Right for a VPS, or for a reverse proxy on this same machine.
+# Example: HOST_IP=192.168.1.50
+# Default: empty (127.0.0.1, this machine only)
+HOST_IP=
+
+
+# ----- HOST_PORT -------------------------------------------------------------------------------------
+# The port on this machine that the app connects to. Inside the container Snappier Server always
+# listens on 8000; this changes only the outside number.
+# Change it only if something else on this machine already uses 8000, for example HOST_PORT=8080.
+# Default: 8000
+HOST_PORT=8000
+
+
+# #####################################################################################################
+# PART 2: image and server version
+# #####################################################################################################
+
+# ----- SNAPPIER_IMAGE_TAG ----------------------------------------------------------------------------
+# Which build of this Docker image to pull.
+#   latest        the newest build; docker compose pull fetches new ones.
+#   YYYY.MM.DD-N  one dated build, for example 2026.12.19-1, kept until you change this line.
+# Default: latest
+SNAPPIER_IMAGE_TAG=latest
+
+
+# ----- SNAPPIER_VERSION ------------------------------------------------------------------------------
+# Which Snappier Server the container downloads and runs each time it starts (the update channel).
+#   stable   released builds. The default.
+#   beta     test builds, which come out before the stable release.
+#   2.0.8-2  one exact release, kept until you change this line. 2.0.7 or newer; older is refused.
+# To update the server, restart the container; nothing else is needed. The start of  docker logs
+# shows the channel, the installed and newest versions, and whether it updated.
+# Each download is checked against the publisher's signature before it runs. The last good build is
+# kept in DATA_DIR/.snappier-cli and is started when snappierserver.app cannot be reached.
+# Release notes of every release (beta entries are marked "(beta)"):
+#   https://snappierserver.app/CHANGELOG.md
+# Default: stable
+SNAPPIER_VERSION=stable
+
+
+# #####################################################################################################
+# PART 3: user and permissions
+# #####################################################################################################
+
+# ----- PUID ------------------------------------------------------------------------------------------
+# The user ID Snappier Server runs as (not root, unless you set 0) and that owns every file it writes.
+# At each start, as root, the container hands anything in DATA_DIR not owned by PUID:PGID to them,
+# then checks that this user can write there. The result is in the first lines of the log:
+#   docker logs snappier-server        look for "Ownership:" and "Write test:"
+# So changing PUID later is safe: the next start fixes the files.
+#
+# How to find the right numbers: on the machine that holds DATA_DIR, run  id <your user name>
+# and copy the numbers, e.g.  uid=1000(alex) gid=1000(alex)  gives PUID=1000 and PGID=1000.
+# Pick the user you use to open, move and delete recordings (over SMB, a file manager, ssh).
+#
+# Platform by platform ("usually" means it depends on the order users were created; check with id):
+#
+#   Plain Linux (Debian, Ubuntu, Fedora, Mint, Raspberry Pi OS, a Linux VM)
+#     The first user you created is 1000, with its own group 1000.  PUID=1000  PGID=1000
+#
+#   Unraid
+#     99 / 100 (nobody / users). Unraid's shares and its "New Permissions" tool expect files owned
+#     by nobody:users, and SMB users reach them through that. Use these on Unraid.  PUID=99  PGID=100
+#
+#   Synology DSM 7 (Container Manager)
+#     The first user created during setup is 1026 and is an administrator; its main group is
+#     users, 100. Users added later get 1027, 1028 and so on. Check over SSH (Control Panel >
+#     Terminal & SNMP > enable SSH) with  id <user> . The DSM shared folder holding DATA_DIR must
+#     also give that user Read/Write in Control Panel > Shared Folder > Edit > Permissions, or the
+#     write test fails even with the right numbers.  Usually PUID=1026  PGID=100
+#
+#   QNAP QTS / QuTS hero (Container Station)
+#     admin is 0 (root): do not use it. Users you create usually start at 500, group everyone
+#     (100). Check over SSH with  id <user> . The shared folder must grant that user Read/Write.
+#     Usually PUID=500  PGID=100
+#
+#   TrueNAS SCALE / Community Edition (24.10 Electric Eel and later)
+#     Apps run as the built-in apps user, 568, group apps, 568. A dataset made with the "Apps"
+#     preset gives that user modify rights through its ACL. With your own user instead, give it
+#     modify rights on the dataset (Datasets > Permissions > Edit ACL).  PUID=568  PGID=568
+#
+#   OpenMediaVault
+#     Users made in the OMV web interface start at 1000 and belong to the group users (100), which
+#     OMV's shared folders are set up for.  Usually PUID=1000  PGID=100
+#
+#   Proxmox VE
+#     In a VM: plain Linux, see above.
+#     In an unprivileged LXC container (the default) IDs are shifted by 100000 on the Proxmox host:
+#     user 1000 inside the container is 101000 on the host. Inside the LXC, use the container's own
+#     numbers (usually 1000/1000). A folder bind-mounted from the host (mp0: ...) must then be owned
+#     on the host by 101000:101000, or the LXC needs an lxc.idmap entry that maps 1000 straight
+#     through. Without one of the two, chown fails and the write test fails.
+#
+#   CasaOS / ZimaOS
+#     The first user is usually 1000 / 1000, the values CasaOS hands its own apps.
+#     Usually PUID=1000  PGID=1000
+#
+#   Docker Desktop (macOS, Windows)
+#     Ownership mostly does not apply on the host side: files in a shared folder show up as owned
+#     by you whatever PUID is. Keep 1000/1000.
+#
+#   Rootless Docker, Podman
+#     User IDs are remapped: root in the container is your own user on the host, and container
+#     user N becomes a high number from /etc/subuid (your subuid start + N - 1). With PUID=1000
+#     the files on the host belong to that high number. To have them owned by your own user, use
+#     PUID=0 PGID=0 here (in rootless mode that is your user, not the host's root), or Podman's
+#     --userns=keep-id.
+#
+#   DATA_DIR on an NFS share
+#     With root_squash (the usual default) the container's root is "nobody" on the server, so the
+#     ownership fix cannot chown anything. Use the numbers that own the export on the NFS server
+#     (with all_squash: its anonuid / anongid).
+#
+#   DATA_DIR on an SMB/CIFS mount
+#     Owner and group come from the mount's uid= and gid= options and chown has no effect. Set
+#     PUID/PGID to those uid= / gid= values, and make sure file_mode/dir_mode allow writing.
+#
+#   root, 0 / 0
+#     Works, but runs the server as root and defeats the point of PUID/PGID (rootless Docker and
+#     Podman excepted, see above).
+#
+# Moving from an image that ran as root: the first start hands the whole data folder to PUID:PGID,
+# so set them first (Unraid: 99/100), or the files end up owned by 1000:1000.
+# Default: 1000
+PUID=1000
+
+
+# ----- PGID ------------------------------------------------------------------------------------------
+# The group ID that goes with PUID; every file the server writes belongs to this group.
+# Use the gid= number from  id <your user name> ; the list under PUID gives it per platform
+# (Unraid 100, Synology 100, QNAP 100, TrueNAS 568, OpenMediaVault 100, most Linux 1000).
+# Default: 1000
+PGID=1000
+
+
+# ----- UMASK -----------------------------------------------------------------------------------------
+# Permissions of new files and folders.
+#   0000  anyone can change or delete them. Handy when you manage recordings over an SMB share.
+#   0022  the usual Linux setting: only the owner can change them, everyone can read them.
+# Default: 0000
+UMASK=0000
+
+
+# #####################################################################################################
+# PART 4: storage and time
+# #####################################################################################################
+
+# ----- DATA_DIR --------------------------------------------------------------------------------------
+# The folder on this machine that holds everything the server keeps: settings (config.json), the
+# guide, logs, recordings (Recordings), films (Movies), series (TVSeries) and the downloaded server
+# builds. Back it up.
+# A relative path counts from the folder the compose file is in. The folder is created on first start.
+# Examples:
+#   Linux:     DATA_DIR=/opt/snappier
+#   Unraid:    DATA_DIR=/mnt/user/appdata/snappier
+#   Synology:  DATA_DIR=/volume1/docker/snappier
+# Default: ./data (a data folder next to the compose file)
+DATA_DIR=./data
+
+
+# ----- TZ --------------------------------------------------------------------------------------------
+# Your time zone as an IANA name. Recording times use it.
+# Examples: America/New_York, America/Chicago, America/Denver, America/Los_Angeles, Europe/London
+# Full list: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones
+# Default: UTC
+TZ=UTC
+
+
+# #####################################################################################################
+# PART 5: hardware (optional)
+# #####################################################################################################
+
+# ----- GPU_DEVICE (Intel or AMD graphics) ------------------------------------------------------------
+# Gives the container the host's Intel or AMD GPU.
+#   /dev/dri  Intel: Quick Sync for video encodes and for Comskip.
+#             AMD: VA-API for video encodes; Comskip runs on the CPU.
+#   empty     no GPU, or an NVIDIA GPU (that one uses DOCKER_RUNTIME below).
+# Empty passes /dev/null, which exists on every system and does nothing.
+# Default: empty (/dev/null)
+GPU_DEVICE=
+
+
+# ----- DOCKER_RUNTIME (NVIDIA graphics) --------------------------------------------------------------
+# Gives the container the host's NVIDIA GPU.
+#   nvidia  NVENC for video encodes and NVDEC for Comskip. The host needs the NVIDIA driver and the
+#           NVIDIA Container Toolkit (on Unraid, the Nvidia Driver plugin).
+#   empty   Docker's normal runtime, runc. Use it for Intel, AMD or no GPU.
+# Default: empty (runc)
+DOCKER_RUNTIME=
+
+# ----- NVIDIA_VISIBLE_DEVICES (NVIDIA graphics) ------------------------------------------------------
+# Which NVIDIA GPU the container gets. Used only together with DOCKER_RUNTIME=nvidia.
+#   all     every NVIDIA GPU in the host (usual for one card).
+#   GPU-... one card, by the UUID that  nvidia-smi -L  prints on the host.
+#   empty   no NVIDIA GPU. Leave it empty if you have no NVIDIA card.
+# To turn NVIDIA on: set DOCKER_RUNTIME=nvidia above and NVIDIA_VISIBLE_DEVICES=all here.
+# Default: empty (void, no GPU)
+NVIDIA_VISIBLE_DEVICES=
+
+
+# ----- NVIDIA_DRIVER_CAPABILITIES (NVIDIA graphics) --------------------------------------------------
+# Which parts of the NVIDIA driver are passed into the container. video is what NVENC (video encodes)
+# and NVDEC (Comskip) need. Leave it empty unless you know you need something else.
+# Default: empty (compute,video,utility)
+NVIDIA_DRIVER_CAPABILITIES=
+
+
+# ----- MEM_LIMIT -------------------------------------------------------------------------------------
+# An optional cap on the container's memory, for example 8g or 4096m.
+# A container that reaches the cap is stopped, recordings in progress included, so make it generous.
+# Default: empty (no limit)
+MEM_LIMIT=
+
+
+# #####################################################################################################
+# PART 6: server login
+# #####################################################################################################
+
+# ----- SNAPPIER_API_TOKEN ----------------------------------------------------------------------------
+# The token the app and the dashboard log in with.
+#   empty       Snappier Server creates its own token on first start. It appears in the dashboard's
+#               preferences and is kept in config.json. This is the usual choice.
+#   your token  a token of your choice. It is written into config.json at every start, so this line
+#               always wins over a change made elsewhere.
+# If you set one, keep this file private:  chmod 600 .env
+# Default: empty
+SNAPPIER_API_TOKEN=
+
+
+# #####################################################################################################
+# PART 7: commercial detection (optional)
+# #####################################################################################################
+
+# Comskip finds the commercials in recordings. The defaults suit most machines.
+# To change a value, delete the # at the start of its last line and edit the number or path.
+
+
+# ----- COMSKIP_THREADS -------------------------------------------------------------------------------
+# Threads each Comskip scan uses. 0 lets Comskip choose.
+# Default: 4
+#COMSKIP_THREADS=4
+
+
+# ----- SNAPPIER_COMSKIP_AT_ONCE ----------------------------------------------------------------------
+# How many Comskip scans run at the same time. Read by Snappier Server itself.
+# Lower it on a small machine; raise it if you record many shows at once and have cores to spare.
+# Default: 2
+#SNAPPIER_COMSKIP_AT_ONCE=2
+
+
+# ----- COMSKIP_INI -----------------------------------------------------------------------------------
+# A Comskip tuning file of your own, used instead of the image's file. Give the path INSIDE the
+# container: DATA_DIR appears there as /root/SnappierServer, so a comskip.ini placed in DATA_DIR is
+# /root/SnappierServer/comskip.ini.
+# Default: the image's own file
+#COMSKIP_INI=/root/SnappierServer/comskip.ini
+
+
+# #####################################################################################################
+# PART 8: advanced (optional)
+# #####################################################################################################
+
+# Only for setups where the automatic choices are wrong.
+# To change a value, delete the # at the start of its last line and edit it.
+
+
+# ----- SNAPPIER_GPU ----------------------------------------------------------------------------------
+# The kind of GPU to use when detection guesses wrong: intel, amd, nvidia or none.
+# Default: detected at each start
+#SNAPPIER_GPU=intel
+
+
+# ----- SNAPPIER_GPU_NODE -----------------------------------------------------------------------------
+# The render node to use when the host has more than one under /dev/dri (for example two GPUs).
+# Default: the first matching render node
+#SNAPPIER_GPU_NODE=/dev/dri/renderD128
+
+
+# ----- REMUX_AUDIO_BITRATE ---------------------------------------------------------------------------
+# AAC bitrate for the second conversion run. A finished recording is converted to .mkv by copying
+# its streams; only if that copy fails is it run again with the audio re-encoded, at this bitrate.
+# If this line is not set, the older name CATCHUP_AUDIO_BITRATE is read. A value that is not a
+# bitrate (such as 192k, 384k or 256000) falls back to 384k, noted in logs/ffmpeg_wrapper.log.
+# Default: 384k
+#REMUX_AUDIO_BITRATE=384k
+
+
+# ----- SNAPPIER_RECORDING_SILENCE_SECONDS ------------------------------------------------------------
+# Seconds without data from your provider before a recording reconnects and continues in a new part.
+# Read by Snappier Server itself.
+# Default: 10
+#SNAPPIER_RECORDING_SILENCE_SECONDS=10
+```
+
+</details>
 
 After changing `.env`, apply it with `docker compose up -d`.
+
+---
+
+## Choosing PUID and PGID
+
+`PUID` and `PGID` are the user and group the server runs as. They own everything it writes. Use the IDs of the user
+you manage your recordings with (over SMB, a file manager or SSH). On the machine that holds `DATA_DIR`, run
+`id <user>` and copy the numbers: `uid=1000(alex) gid=1000(alex)` means `PUID=1000` and `PGID=1000`.
+
+At every start, as root, the container gives anything in the data folder that `PUID`:`PGID` does not own to them, then
+checks that the server's user can write there. The result is at the top of `docker logs snappier-server`:
+
+```
+ User and permissions
+   Running as:      snappier, 99:100 (PUID:PGID)
+   Groups:          users,video
+   GPU devices:     /dev/dri/renderD128
+   Ownership:       all correct (99:100)
+   Write test:      OK      /root/SnappierServer
+```
+
+| Platform | `PUID` | `PGID` | Notes |
+|---|---|---|---|
+| Plain Linux (Debian, Ubuntu, Fedora, a Linux VM) | `1000` | `1000` | The first user you created and its own group. |
+| Unraid | `99` | `100` | `nobody` / `users`. Unraid's shares and its New Permissions tool expect files owned by `nobody:users`. |
+| Synology DSM 7 (Container Manager) | usually `1026` | `100` | `1026` is the first user created during setup (an administrator); later users get `1027` and up. The group is `users`. The DSM shared folder must give that user Read/Write. |
+| QNAP QTS / QuTS hero (Container Station) | usually `500` | `100` | Users you create usually start at `500`, group `everyone`. `admin` is `0`; do not use it. The shared folder must give that user Read/Write. |
+| TrueNAS SCALE / Community Edition 24.10 and later | `568` | `568` | The built-in `apps` user and group. A dataset made with the Apps preset grants it modify rights through its ACL; any other user needs those rights added. |
+| OpenMediaVault | usually `1000` | `100` | Users made in the OMV web interface, group `users`. |
+| Proxmox VE, VM | `1000` | `1000` | Plain Linux. |
+| Proxmox VE, unprivileged LXC | usually `1000` | `1000` | IDs inside the LXC. On the Proxmox host they are shifted by 100000, so a bind-mounted folder must be owned by `101000:101000` on the host, or the LXC needs an `lxc.idmap` entry that maps `1000` through. |
+| CasaOS / ZimaOS | usually `1000` | `1000` | The values CasaOS hands its own apps. |
+| Docker Desktop (macOS, Windows) | `1000` | `1000` | Ownership mostly does not apply on the host side: files in a shared folder show up as yours whatever `PUID` is. |
+| Rootless Docker, Podman | see notes | | Container user `N` becomes a high number from `/etc/subuid` on the host. `PUID=0` `PGID=0` there means your own user, not the host's root; Podman's `--userns=keep-id` is the other way. |
+| root | `0` | `0` | Works, but runs the server as root, which defeats the point (rootless Docker and Podman excepted). |
+
+**Data folder on a network share.** The ownership fix runs `chown`, which a network mount may refuse:
+
+- **NFS** with `root_squash` (the usual default) turns the container's root into `nobody`, so `chown` fails. Use the
+  IDs that own the export on the NFS server (with `all_squash`, its `anonuid` and `anongid`).
+- **SMB/CIFS** mounts take their owner from the `uid=` and `gid=` mount options, and `chown` has no effect. Set `PUID`
+  and `PGID` to those values, and make sure `file_mode` and `dir_mode` allow writing.
+
+When files could not be given to `PUID`:`PGID`, the log says `Ownership: WARNING: N of M item(s) could not be given to
+...`; a `Write test: FAILED` line means the server cannot write to that folder.
+
+> [!WARNING]
+> **Upgrading from an image that ran as root:** on the first start, the data folder is handed to `PUID`:`PGID`. Set
+> both in `.env` before you start the new image (Unraid: `99` and `100`). Otherwise your files become owned by
+> `1000`:`1000`.
+
+---
+
+## Who can reach the server
+
+The port is published only on the address in `HOST_IP`:
+
+| `HOST_IP` | Who can connect | Use it for |
+|---|---|---|
+| empty (default) | Only this machine (`127.0.0.1`) | A VPS, or a reverse proxy on the same machine |
+| The machine's LAN IP, e.g. `192.168.1.50` | Devices on your home network | A home server used with the Snappier IPTV app |
+| A Tailscale IP, e.g. `100.64.0.5` | Devices on your tailnet | Reaching it away from home without opening a port |
+| `0.0.0.0` | Every address the machine has, a public one included | Only when you know you need it |
+
+Docker adds its own firewall rules for published ports, and they bypass `ufw` and `firewalld`. On a machine with a
+public IP, a firewall rule will not close a port published on `0.0.0.0`; only `HOST_IP` does that. The dashboard and
+the app need Snappier Server's API token, but that is no substitute for keeping the port closed: with Snappier Server's
+default `stream_auth: "off"`, anyone holding a recording or download URL can play it.
+
+`HOST_PORT` (default `8000`) changes the port on the machine. The container always listens on `8000` inside.
+
+---
+
+## VPN (optional)
+
+This setup runs [gluetun](https://github.com/qdm12/gluetun) next to Snappier Server and sends all of Snappier's
+traffic (provider logins, guide downloads, streams and recordings) through your VPN. It replaces the setup under
+[Install](#install); it is not added on top of it. The server shares gluetun's network, so the published port is on
+the gluetun service.
+
+1. Make a folder, and save `docker-compose.vpn.yml` in it and `example.vpn.env` in it as `.env`. Both files are below.
+   Keep `.env` private: `chmod 600 .env`.
+2. Fill in the `[REQUIRED]` lines in `.env`:
+   - `HOST_IP`, as in the setup without a VPN.
+   - `PUBLIC_BASE_URL`: the address the app uses to reach the server, for example `http://192.168.1.50:8000`. Behind
+     the VPN the server cannot see your LAN address and would give the app an internal Docker address, so playback
+     fails without this.
+   - Your VPN provider. For example, Mullvad over WireGuard:
+
+     ```ini
+     VPN_SERVICE_PROVIDER=mullvad
+     VPN_TYPE=wireguard
+     WIREGUARD_PRIVATE_KEY=<your private key>
+     WIREGUARD_ADDRESSES=<the address from your Mullvad WireGuard config>
+     SERVER_CITIES=<optional, a city name>
+     ```
+
+     Every provider's variables are in the
+     [gluetun wiki](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers).
+3. If the IPTV provider, a local guide source or your devices are on your LAN, set `FIREWALL_OUTBOUND_SUBNETS` to your
+   LAN subnet, for example `192.168.1.0/24`. Traffic to those subnets stays outside the tunnel.
+4. Start it:
+
+   ```bash
+   docker compose -f docker-compose.vpn.yml up -d
+   ```
+
+   The [everyday commands](#everyday-commands) work the same with `-f docker-compose.vpn.yml` added after
+   `docker compose`.
+
+<details>
+<summary><code>docker-compose.vpn.yml</code></summary>
+
+```yaml
+# Snappier Server in Docker, with all of its traffic going through a VPN (gluetun).
+# gluetun is the VPN container and its firewall: https://github.com/qdm12/gluetun. Its setup guide: https://github.com/qdm12/gluetun-wiki
+#
+# This is a complete setup of its own, not an add-on to docker-compose.yml. You do not need to edit it:
+#   1. Save this file and example.vpn.env in one folder, and rename example.vpn.env to .env (with the dot).
+#   2. Fill in .env: HOST_IP, PUBLIC_BASE_URL, your VPN provider and its login, then anything else you want.
+#   3. Start it from that folder:  docker compose -f docker-compose.vpn.yml up -d
+# Provider logins, guide downloads, streams and recordings all leave through the tunnel. If the tunnel drops,
+# gluetun blocks the traffic instead of letting it out over your normal connection.
+
+services:
+  gluetun: # The compose file stays as is; your values go in .env (or the Environment variables section of Portainer).
+    image: qmcgaw/gluetun:v3 # Follows gluetun's v3 releases, so its fixes arrive with a pull
+    container_name: snappier-gluetun
+    init: true # A tiny init process inside the container that passes on stop signals and cleans up child processes
+    restart: unless-stopped # Comes back by itself after a crash or a reboot, unless you stopped it on purpose
+    cap_add:
+      - NET_ADMIN # gluetun needs this to build the tunnel and its firewall
+    devices:
+      - /dev/net/tun:/dev/net/tun # The host's tunnel device, which the VPN connection runs on
+
+    # ── Network ─────────────────────────────────────────────────────────────
+    ports:
+      - "${HOST_IP:-127.0.0.1}:${HOST_PORT:-8000}:8000" # Snappier's port. It sits here because snappier-server shares gluetun's network. Left alone HOST_IP is 127.0.0.1, so ONLY this machine can connect and the Snappier IPTV app cannot. Set it to this machine's LAN IP in .env
+
+    # ── Settings ────────────────────────────────────────────────────────────
+    env_file:
+      - .env # Every line of .env reaches gluetun, so any gluetun setting from its wiki works without touching this file
+    environment:
+      FIREWALL_INPUT_PORTS: "${FIREWALL_INPUT_PORTS:-8000}" # Ports gluetun's firewall lets in from your network. Must include 8000, Snappier's port inside. Left alone it is 8000
+
+    # ── Storage ─────────────────────────────────────────────────────────────
+    volumes:
+      - ${GLUETUN_DIR:-./gluetun}:/gluetun # gluetun's own files (server lists and the like). Left alone it is a gluetun folder next to this file
+
+    # Health: gluetun's built-in check reports when the tunnel works, and snappier-server below waits for it.
+    # No override on purpose: a ping-based check fails on VPNs that drop ping and would keep Snappier from starting.
+
+  snappier-server:
+    image: ghcr.io/mackid1993/snappier-server:${SNAPPIER_IMAGE_TAG:-latest} # latest follows every new build. Set SNAPPIER_IMAGE_TAG to a dated tag (YYYY.MM.DD-N) to stay on one build
+    container_name: snappier-server
+    restart: unless-stopped # Comes back by itself after a crash or a reboot, unless you stopped it on purpose
+
+    # ── Graphics card (optional) ────────────────────────────────────────────
+    runtime: ${DOCKER_RUNTIME:-runc} # NVIDIA only: set DOCKER_RUNTIME=nvidia. Needs the NVIDIA driver and the NVIDIA Container Toolkit on the host. Left alone it is Docker's normal runtime, runc
+    devices:
+      - ${GPU_DEVICE:-/dev/null} # Intel or AMD only: set GPU_DEVICE=/dev/dri. Left alone it hands over /dev/null, which every system has and which does nothing
+
+    # ── Network (through gluetun) ───────────────────────────────────────────
+    network_mode: service:gluetun # All of Snappier's traffic goes through gluetun. No ports here; they are on the gluetun service above
+    depends_on:
+      gluetun:
+        condition: service_healthy # Snappier starts only once gluetun reports the tunnel as working
+    labels:
+      - com.centurylinklabs.watchtower.depends-on=snappier-gluetun # Tells Watchtower to restart Snappier whenever it updates gluetun, so the shared network is rebuilt
+
+    # ── Memory (optional) ───────────────────────────────────────────────────
+    mem_limit: ${MEM_LIMIT:-0} # Set MEM_LIMIT (for example 8g) to cap the container's memory. 0 or empty means no limit. Hitting the cap stops the container, recordings included
+
+    # ── Settings ────────────────────────────────────────────────────────────
+    env_file:
+      - .env # Every line of .env reaches the container, so any setting described there works without touching this file
+    environment:
+      SNAPPIER_VERSION: "${SNAPPIER_VERSION:-stable}" # Which Snappier Server is downloaded and run at each start: stable (the default), beta, or an exact release such as 2.0.8-2 (2.0.7 or newer)
+      TZ: "${TZ:-UTC}" # Your time zone, for example America/New_York. Recording times follow it. Left alone it is UTC
+      PUID: "${PUID:-1000}" # The user Snappier Server runs as and that owns its files. Left alone it is 1000, the first user on most Linux systems. Unraid is 99
+      PGID: "${PGID:-1000}" # The group that goes with PUID. Left alone it is 1000. Unraid is 100
+      # ── NVIDIA GPU ──────────────────────────────────────────────────────────
+      # Only with DOCKER_RUNTIME=nvidia and the NVIDIA Container Toolkit on the host.
+      NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-void}" # Which NVIDIA GPU the container gets: all, or one GPU's UUID from nvidia-smi -L. Left alone it is void (no GPU)
+      NVIDIA_DRIVER_CAPABILITIES: "${NVIDIA_DRIVER_CAPABILITIES:-compute,video,utility}" # Driver parts passed in. video is what NVENC and NVDEC need. Left alone it is compute,video,utility
+      # Snappier's own settings (guide, recordings, commercial detection and so on) are made in its dashboard and saved in config.json, not here.
+
+    # ── Storage ─────────────────────────────────────────────────────────────
+    volumes:
+      - ${DATA_DIR:-./data}:/root/SnappierServer # Everything Snappier keeps: config.json, guide, logs, Recordings, Movies, TVSeries and the downloaded server builds. Left alone it is a data folder next to this file. Created on first start
+      - ${DATA_DIR:-./data}/certs:/opt/SnappierServer/certs:ro # A certs folder inside DATA_DIR, read-only to the container. An empty folder is fine
+
+networks:
+  default:
+    enable_ipv6: false # IPv4 only on this stack's network. Leave as is
+```
+
+</details>
+
+<details>
+<summary><code>.env</code> (saved from <code>example.vpn.env</code>)</summary>
+
+```sh
+# =====================================================================================================
+# Snappier Server + gluetun settings for docker-compose.vpn.yml (Snappier Server through a VPN)
+# =====================================================================================================
+# How to use this file:
+#   1. Save it in the same folder as docker-compose.vpn.yml and name it exactly .env (with the dot).
+#   2. Set HOST_IP and PUBLIC_BASE_URL in Part 1. The app cannot connect or play until you do.
+#   3. Set VPN_SERVICE_PROVIDER and your VPN login in Parts 2 and 3.
+#   4. Set PUID and PGID for your system, and TZ. Every other line works as it is.
+#   5. Keep it private, it holds your VPN key or password:  chmod 600 .env
+#   6. Start from that folder with:  docker compose -f docker-compose.vpn.yml up -d
+#   7. In the Snappier IPTV app, add the server with the PUBLIC_BASE_URL address.
+#
+# gluetun (https://github.com/qdm12/gluetun) is the VPN container. All of Snappier Server's traffic
+# goes through it, and if the VPN drops, gluetun blocks the traffic instead of leaking it.
+# Both containers read this whole file; each uses the names it knows. TZ, PUID and PGID apply to both.
+# If the stack will not start, run  docker logs snappier-gluetun  ; gluetun names the value it rejects.
+#
+# This is the only file you edit; docker-compose.vpn.yml stays as it is.
+# Lines marked [REQUIRED] need a value from you. Any other line left empty uses its Default.
+# Put each value right after the = sign, with no quotes and nothing after it: a # after a value
+# becomes part of the value. After changing this file, run the up -d command above again.
+# =====================================================================================================
+
+
+# #####################################################################################################
+# PART 1: network (start here)
+# #####################################################################################################
+
+# ----- HOST_IP  [REQUIRED] ---------------------------------------------------------------------------
+# !!! THE SNAPPIER IPTV APP WILL NOT CONNECT UNTIL YOU SET THIS TO THIS MACHINE'S IP ADDRESS. !!!
+# Left empty, the port opens on 127.0.0.1 only, so the Apple TV, iPhone and iPad apps cannot reach the
+# server; only programs running on this machine can.
+# In this VPN setup the port is published on the gluetun container; that is expected.
+# Pick one:
+#   your LAN IP     the usual choice, for example 192.168.1.50: every device on your home network can
+#                   connect. Find it with  hostname -I  on Linux, in your router's device list, or in
+#                   your NAS's network settings.
+#   a Tailscale IP  only devices on your tailnet can connect, for example 100.64.0.7.
+#   0.0.0.0         every address this machine has, a public one included. Ports published by Docker
+#                   are not blocked by ufw or firewalld, so this can expose the server to the internet.
+#   empty           this machine only. Right for a VPS, or for a reverse proxy on this same machine.
+# Example: HOST_IP=192.168.1.50
+# Default: empty (127.0.0.1, this machine only)
+HOST_IP=
+
+
+# ----- HOST_PORT -------------------------------------------------------------------------------------
+# The port on this machine that the app connects to. Inside the container Snappier Server always
+# listens on 8000; this changes only the outside number.
+# Change it only if something else on this machine already uses 8000, for example HOST_PORT=8080.
+# If you change it, use the new port in PUBLIC_BASE_URL too. FIREWALL_INPUT_PORTS stays 8000.
+# Default: 8000
+HOST_PORT=8000
+
+
+# ----- PUBLIC_BASE_URL  [REQUIRED] -------------------------------------------------------------------
+# The address the app uses to reach the server: http://, HOST_IP, a colon, HOST_PORT.
+# Example: http://192.168.1.50:8000
+# Behind the VPN the server cannot see this machine's LAN address. Without this line it gives the app
+# an internal Docker address, and playback fails.
+# Default: none, you must set it
+PUBLIC_BASE_URL=
+
+
+# #####################################################################################################
+# PART 2: your VPN provider (REQUIRED)
+# #####################################################################################################
+
+# These are gluetun's own settings. Open your provider's page in the gluetun wiki; it lists exactly
+# which values below your provider needs:
+#   https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers
+# gluetun ignores values left empty, so fill in only what that page asks for.
+
+
+# ----- VPN_SERVICE_PROVIDER  [REQUIRED] --------------------------------------------------------------
+# Your VPN provider, in lowercase, spelled as on its gluetun wiki page. Examples:
+#   mullvad, nordvpn, protonvpn, private internet access, surfshark, airvpn
+# custom is for a provider gluetun has no page for; the wiki explains the extra values it needs.
+# Default: none, you must set it
+VPN_SERVICE_PROVIDER=
+
+
+# ----- VPN_TYPE --------------------------------------------------------------------------------------
+# The VPN protocol. Not every provider offers both.
+#   wireguard  fill in the WireGuard values below. Usually the faster of the two.
+#   openvpn    fill in the OpenVPN values below.
+# An empty line means openvpn, gluetun's own default; this file ships with wireguard.
+# Default: wireguard (as shipped)
+VPN_TYPE=wireguard
+
+
+# #####################################################################################################
+# PART 3: your VPN login (fill in the half that matches VPN_TYPE)
+# #####################################################################################################
+
+# WireGuard: create a WireGuard configuration on your provider's website (often under "manual setup")
+# and copy the values from it. OpenVPN: use the OpenVPN login from your provider.
+
+
+# ----- WIREGUARD_PRIVATE_KEY -------------------------------------------------------------------------
+# WireGuard only. The PrivateKey line of your WireGuard configuration. Needed by most providers.
+# Keep it secret.
+# Default: empty
+WIREGUARD_PRIVATE_KEY=
+
+
+# ----- WIREGUARD_PRESHARED_KEY -----------------------------------------------------------------------
+# WireGuard only. The PresharedKey line, for the few providers whose configuration has one.
+# Leave it empty if yours has none.
+# Default: empty
+WIREGUARD_PRESHARED_KEY=
+
+
+# ----- WIREGUARD_ADDRESSES ---------------------------------------------------------------------------
+# WireGuard only. The Address line, with its /32, for example 10.64.12.34/32.
+# Some providers need it, Mullvad and AirVPN among them.
+# Default: empty
+WIREGUARD_ADDRESSES=
+
+
+# ----- OPENVPN_USER ----------------------------------------------------------------------------------
+# OpenVPN only. Your provider's OpenVPN user name. Many providers issue a separate "service" or
+# "manual setup" login for this, not the one for their website; the provider's gluetun page says where.
+# Default: empty
+OPENVPN_USER=
+
+
+# ----- OPENVPN_PASSWORD ------------------------------------------------------------------------------
+# OpenVPN only. The password that goes with OPENVPN_USER.
+# Default: empty
+OPENVPN_PASSWORD=
+
+
+# #####################################################################################################
+# PART 4: server choice (optional)
+# #####################################################################################################
+
+# Where the VPN connects. Leave all four empty and gluetun picks a server. Use the names from your
+# provider's gluetun page and separate several with commas. Not every provider supports every option.
+# For IPTV, a server near your IPTV provider usually streams best.
+
+
+# ----- SERVER_COUNTRIES ------------------------------------------------------------------------------
+# Countries to connect in, for example Netherlands or United States.
+# Default: empty (any)
+SERVER_COUNTRIES=
+
+
+# ----- SERVER_CITIES ---------------------------------------------------------------------------------
+# Cities to connect in, for example Amsterdam or New York.
+# Default: empty (any)
+SERVER_CITIES=
+
+
+# ----- SERVER_REGIONS --------------------------------------------------------------------------------
+# Regions to connect in, for example Europe. What a region means depends on the provider.
+# Default: empty (any)
+SERVER_REGIONS=
+
+
+# ----- SERVER_HOSTNAMES ------------------------------------------------------------------------------
+# One or more exact servers by name, to use the same server every time.
+# Default: empty (any)
+SERVER_HOSTNAMES=
+
+
+# #####################################################################################################
+# PART 5: image and server version
+# #####################################################################################################
+
+# ----- SNAPPIER_IMAGE_TAG ----------------------------------------------------------------------------
+# Which build of this Docker image to pull.
+#   latest        the newest build; docker compose pull fetches new ones.
+#   YYYY.MM.DD-N  one dated build, for example 2026.12.19-1, kept until you change this line.
+# Default: latest
+SNAPPIER_IMAGE_TAG=latest
+
+
+# ----- SNAPPIER_VERSION ------------------------------------------------------------------------------
+# Which Snappier Server the container downloads and runs each time it starts (the update channel).
+#   stable   released builds. The default.
+#   beta     test builds, which come out before the stable release.
+#   2.0.8-2  one exact release, kept until you change this line. 2.0.7 or newer; older is refused.
+# To update the server, restart the container; nothing else is needed. The start of  docker logs
+# shows the channel, the installed and newest versions, and whether it updated.
+# Each download is checked against the publisher's signature before it runs. The last good build is
+# kept in DATA_DIR/.snappier-cli and is started when snappierserver.app cannot be reached.
+# Release notes of every release (beta entries are marked "(beta)"):
+#   https://snappierserver.app/CHANGELOG.md
+# Default: stable
+SNAPPIER_VERSION=stable
+
+
+# #####################################################################################################
+# PART 6: user and permissions
+# #####################################################################################################
+
+# ----- PUID ------------------------------------------------------------------------------------------
+# The user ID Snappier Server runs as (not root, unless you set 0) and that owns every file it writes.
+# At each start, as root, the container hands anything in DATA_DIR not owned by PUID:PGID to them,
+# then checks that this user can write there. The result is in the first lines of the log:
+#   docker logs snappier-server        look for "Ownership:" and "Write test:"
+# So changing PUID later is safe: the next start fixes the files.
+#
+# How to find the right numbers: on the machine that holds DATA_DIR, run  id <your user name>
+# and copy the numbers, e.g.  uid=1000(alex) gid=1000(alex)  gives PUID=1000 and PGID=1000.
+# Pick the user you use to open, move and delete recordings (over SMB, a file manager, ssh).
+#
+# Platform by platform ("usually" means it depends on the order users were created; check with id):
+#
+#   Plain Linux (Debian, Ubuntu, Fedora, Mint, Raspberry Pi OS, a Linux VM)
+#     The first user you created is 1000, with its own group 1000.  PUID=1000  PGID=1000
+#
+#   Unraid
+#     99 / 100 (nobody / users). Unraid's shares and its "New Permissions" tool expect files owned
+#     by nobody:users, and SMB users reach them through that. Use these on Unraid.  PUID=99  PGID=100
+#
+#   Synology DSM 7 (Container Manager)
+#     The first user created during setup is 1026 and is an administrator; its main group is
+#     users, 100. Users added later get 1027, 1028 and so on. Check over SSH (Control Panel >
+#     Terminal & SNMP > enable SSH) with  id <user> . The DSM shared folder holding DATA_DIR must
+#     also give that user Read/Write in Control Panel > Shared Folder > Edit > Permissions, or the
+#     write test fails even with the right numbers.  Usually PUID=1026  PGID=100
+#
+#   QNAP QTS / QuTS hero (Container Station)
+#     admin is 0 (root): do not use it. Users you create usually start at 500, group everyone
+#     (100). Check over SSH with  id <user> . The shared folder must grant that user Read/Write.
+#     Usually PUID=500  PGID=100
+#
+#   TrueNAS SCALE / Community Edition (24.10 Electric Eel and later)
+#     Apps run as the built-in apps user, 568, group apps, 568. A dataset made with the "Apps"
+#     preset gives that user modify rights through its ACL. With your own user instead, give it
+#     modify rights on the dataset (Datasets > Permissions > Edit ACL).  PUID=568  PGID=568
+#
+#   OpenMediaVault
+#     Users made in the OMV web interface start at 1000 and belong to the group users (100), which
+#     OMV's shared folders are set up for.  Usually PUID=1000  PGID=100
+#
+#   Proxmox VE
+#     In a VM: plain Linux, see above.
+#     In an unprivileged LXC container (the default) IDs are shifted by 100000 on the Proxmox host:
+#     user 1000 inside the container is 101000 on the host. Inside the LXC, use the container's own
+#     numbers (usually 1000/1000). A folder bind-mounted from the host (mp0: ...) must then be owned
+#     on the host by 101000:101000, or the LXC needs an lxc.idmap entry that maps 1000 straight
+#     through. Without one of the two, chown fails and the write test fails.
+#
+#   CasaOS / ZimaOS
+#     The first user is usually 1000 / 1000, the values CasaOS hands its own apps.
+#     Usually PUID=1000  PGID=1000
+#
+#   Docker Desktop (macOS, Windows)
+#     Ownership mostly does not apply on the host side: files in a shared folder show up as owned
+#     by you whatever PUID is. Keep 1000/1000.
+#
+#   Rootless Docker, Podman
+#     User IDs are remapped: root in the container is your own user on the host, and container
+#     user N becomes a high number from /etc/subuid (your subuid start + N - 1). With PUID=1000
+#     the files on the host belong to that high number. To have them owned by your own user, use
+#     PUID=0 PGID=0 here (in rootless mode that is your user, not the host's root), or Podman's
+#     --userns=keep-id.
+#
+#   DATA_DIR on an NFS share
+#     With root_squash (the usual default) the container's root is "nobody" on the server, so the
+#     ownership fix cannot chown anything. Use the numbers that own the export on the NFS server
+#     (with all_squash: its anonuid / anongid).
+#
+#   DATA_DIR on an SMB/CIFS mount
+#     Owner and group come from the mount's uid= and gid= options and chown has no effect. Set
+#     PUID/PGID to those uid= / gid= values, and make sure file_mode/dir_mode allow writing.
+#
+#   root, 0 / 0
+#     Works, but runs the server as root and defeats the point of PUID/PGID (rootless Docker and
+#     Podman excepted, see above).
+#
+# Moving from an image that ran as root: the first start hands the whole data folder to PUID:PGID,
+# so set them first (Unraid: 99/100), or the files end up owned by 1000:1000.
+# Default: 1000
+PUID=1000
+
+
+# ----- PGID ------------------------------------------------------------------------------------------
+# The group ID that goes with PUID; every file the server writes belongs to this group.
+# Use the gid= number from  id <your user name> ; the list under PUID gives it per platform
+# (Unraid 100, Synology 100, QNAP 100, TrueNAS 568, OpenMediaVault 100, most Linux 1000).
+# Default: 1000
+PGID=1000
+
+
+# ----- UMASK -----------------------------------------------------------------------------------------
+# Permissions of new files and folders.
+#   0000  anyone can change or delete them. Handy when you manage recordings over an SMB share.
+#   0022  the usual Linux setting: only the owner can change them, everyone can read them.
+# Default: 0000
+UMASK=0000
+
+
+# #####################################################################################################
+# PART 7: storage and time
+# #####################################################################################################
+
+# ----- DATA_DIR --------------------------------------------------------------------------------------
+# The folder on this machine that holds everything the server keeps: settings (config.json), the
+# guide, logs, recordings (Recordings), films (Movies), series (TVSeries) and the downloaded server
+# builds. Back it up.
+# A relative path counts from the folder the compose file is in. The folder is created on first start.
+# Examples:
+#   Linux:     DATA_DIR=/opt/snappier
+#   Unraid:    DATA_DIR=/mnt/user/appdata/snappier
+#   Synology:  DATA_DIR=/volume1/docker/snappier
+# Default: ./data (a data folder next to the compose file)
+DATA_DIR=./data
+
+
+# ----- TZ --------------------------------------------------------------------------------------------
+# Your time zone as an IANA name. Recording times use it.
+# Examples: America/New_York, America/Chicago, America/Denver, America/Los_Angeles, Europe/London
+# Full list: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones
+# Default: UTC
+TZ=UTC
+
+
+# #####################################################################################################
+# PART 8: hardware (optional)
+# #####################################################################################################
+
+# ----- GPU_DEVICE (Intel or AMD graphics) ------------------------------------------------------------
+# Gives the container the host's Intel or AMD GPU.
+#   /dev/dri  Intel: Quick Sync for video encodes and for Comskip.
+#             AMD: VA-API for video encodes; Comskip runs on the CPU.
+#   empty     no GPU, or an NVIDIA GPU (that one uses DOCKER_RUNTIME below).
+# Empty passes /dev/null, which exists on every system and does nothing.
+# Default: empty (/dev/null)
+GPU_DEVICE=
+
+
+# ----- DOCKER_RUNTIME (NVIDIA graphics) --------------------------------------------------------------
+# Gives the container the host's NVIDIA GPU.
+#   nvidia  NVENC for video encodes and NVDEC for Comskip. The host needs the NVIDIA driver and the
+#           NVIDIA Container Toolkit (on Unraid, the Nvidia Driver plugin).
+#   empty   Docker's normal runtime, runc. Use it for Intel, AMD or no GPU.
+# Default: empty (runc)
+DOCKER_RUNTIME=
+
+# ----- NVIDIA_VISIBLE_DEVICES (NVIDIA graphics) ------------------------------------------------------
+# Which NVIDIA GPU the container gets. Used only together with DOCKER_RUNTIME=nvidia.
+#   all     every NVIDIA GPU in the host (usual for one card).
+#   GPU-... one card, by the UUID that  nvidia-smi -L  prints on the host.
+#   empty   no NVIDIA GPU. Leave it empty if you have no NVIDIA card.
+# To turn NVIDIA on: set DOCKER_RUNTIME=nvidia above and NVIDIA_VISIBLE_DEVICES=all here.
+# Default: empty (void, no GPU)
+NVIDIA_VISIBLE_DEVICES=
+
+
+# ----- NVIDIA_DRIVER_CAPABILITIES (NVIDIA graphics) --------------------------------------------------
+# Which parts of the NVIDIA driver are passed into the container. video is what NVENC (video encodes)
+# and NVDEC (Comskip) need. Leave it empty unless you know you need something else.
+# Default: empty (compute,video,utility)
+NVIDIA_DRIVER_CAPABILITIES=
+
+
+# ----- MEM_LIMIT -------------------------------------------------------------------------------------
+# An optional cap on the container's memory, for example 8g or 4096m.
+# A container that reaches the cap is stopped, recordings in progress included, so make it generous.
+# Default: empty (no limit)
+MEM_LIMIT=
+
+
+# #####################################################################################################
+# PART 9: server login
+# #####################################################################################################
+
+# ----- SNAPPIER_API_TOKEN ----------------------------------------------------------------------------
+# The token the app and the dashboard log in with.
+#   empty       Snappier Server creates its own token on first start. It appears in the dashboard's
+#               preferences and is kept in config.json. This is the usual choice.
+#   your token  a token of your choice. It is written into config.json at every start, so this line
+#               always wins over a change made elsewhere.
+# If you set one, keep this file private:  chmod 600 .env
+# Default: empty
+SNAPPIER_API_TOKEN=
+
+
+# #####################################################################################################
+# PART 10: commercial detection (optional)
+# #####################################################################################################
+
+# Comskip finds the commercials in recordings. The defaults suit most machines.
+# To change a value, delete the # at the start of its last line and edit the number or path.
+
+
+# ----- COMSKIP_THREADS -------------------------------------------------------------------------------
+# Threads each Comskip scan uses. 0 lets Comskip choose.
+# Default: 4
+#COMSKIP_THREADS=4
+
+
+# ----- SNAPPIER_COMSKIP_AT_ONCE ----------------------------------------------------------------------
+# How many Comskip scans run at the same time. Read by Snappier Server itself.
+# Lower it on a small machine; raise it if you record many shows at once and have cores to spare.
+# Default: 2
+#SNAPPIER_COMSKIP_AT_ONCE=2
+
+
+# ----- COMSKIP_INI -----------------------------------------------------------------------------------
+# A Comskip tuning file of your own, used instead of the image's file. Give the path INSIDE the
+# container: DATA_DIR appears there as /root/SnappierServer, so a comskip.ini placed in DATA_DIR is
+# /root/SnappierServer/comskip.ini.
+# Default: the image's own file
+#COMSKIP_INI=/root/SnappierServer/comskip.ini
+
+
+# #####################################################################################################
+# PART 11: advanced (optional)
+# #####################################################################################################
+
+# Only for setups where the automatic choices are wrong.
+# To change a value, delete the # at the start of its last line and edit it.
+
+
+# ----- SNAPPIER_GPU ----------------------------------------------------------------------------------
+# The kind of GPU to use when detection guesses wrong: intel, amd, nvidia or none.
+# Default: detected at each start
+#SNAPPIER_GPU=intel
+
+
+# ----- SNAPPIER_GPU_NODE -----------------------------------------------------------------------------
+# The render node to use when the host has more than one under /dev/dri (for example two GPUs).
+# Default: the first matching render node
+#SNAPPIER_GPU_NODE=/dev/dri/renderD128
+
+
+# ----- REMUX_AUDIO_BITRATE ---------------------------------------------------------------------------
+# AAC bitrate for the second conversion run. A finished recording is converted to .mkv by copying
+# its streams; only if that copy fails is it run again with the audio re-encoded, at this bitrate.
+# If this line is not set, the older name CATCHUP_AUDIO_BITRATE is read. A value that is not a
+# bitrate (such as 192k, 384k or 256000) falls back to 384k, noted in logs/ffmpeg_wrapper.log.
+# Default: 384k
+#REMUX_AUDIO_BITRATE=384k
+
+
+# ----- SNAPPIER_RECORDING_SILENCE_SECONDS ------------------------------------------------------------
+# Seconds without data from your provider before a recording reconnects and continues in a new part.
+# Read by Snappier Server itself.
+# Default: 10
+#SNAPPIER_RECORDING_SILENCE_SECONDS=10
+
+
+# #####################################################################################################
+# PART 12: gluetun extras (keep these values unless you have a reason)
+# #####################################################################################################
+
+# ----- GLUETUN_DIR -----------------------------------------------------------------------------------
+# The folder on this machine for gluetun's own files. A relative path counts from the folder the
+# compose file is in. gluetun reads PUID and PGID from this file too and writes these files as them.
+# Default: ./gluetun (a gluetun folder next to the compose file)
+GLUETUN_DIR=./gluetun
+
+
+# ----- FIREWALL_INPUT_PORTS --------------------------------------------------------------------------
+# Ports gluetun's firewall lets in from your network. It must include 8000, the port Snappier Server
+# listens on inside the container, whatever HOST_PORT is. Separate extra ports with commas.
+# Default: 8000
+FIREWALL_INPUT_PORTS=8000
+
+
+# ----- FIREWALL_OUTBOUND_SUBNETS ---------------------------------------------------------------------
+# Networks the server may reach directly instead of through the tunnel. Set it when your IPTV
+# provider, a guide source or your own devices are on your home network.
+# Write a range, not one address: for devices at 192.168.1.x use 192.168.1.0/24.
+# Separate several with commas, for example 192.168.1.0/24,10.0.10.0/24
+# It must not overlap the VPN's own addresses, such as WIREGUARD_ADDRESSES.
+# Default: empty (everything goes through the tunnel)
+FIREWALL_OUTBOUND_SUBNETS=
+
+
+# ----- HTTP_CONTROL_SERVER_ADDRESS -------------------------------------------------------------------
+# Where gluetun's built-in control server listens. gluetun's own default is :8000, which is Snappier
+# Server's port, so this file moves it to :8001.
+# Default: :8001 (gluetun's own default is :8000)
+HTTP_CONTROL_SERVER_ADDRESS=:8001
+
+
+# ----- DNS_UPSTREAM_RESOLVER_TYPE and DNS_UPSTREAM_RESOLVERS ----------------------------------------
+# How gluetun's built-in DNS server asks for addresses, inside the tunnel. gluetun's own default is
+# DNS over TLS to Cloudflare. This file keeps this image's earlier choice, plain DNS to Quad9
+# (9.9.9.9 and 149.112.112.112); the queries still travel inside the tunnel.
+#   DNS_UPSTREAM_RESOLVER_TYPE  plain, dot (DNS over TLS) or doh (DNS over HTTPS)
+#   DNS_UPSTREAM_RESOLVERS      quad9, cloudflare, google, ... (names from the gluetun wiki's DNS page)
+# These replace the older DNS_PLAINTEXT_ADDRESS, which current gluetun reads differently.
+# Default: plain and quad9 (as shipped; gluetun's own defaults are dot and cloudflare)
+DNS_UPSTREAM_RESOLVER_TYPE=plain
+DNS_UPSTREAM_RESOLVERS=quad9
+
+
+# ----- BLOCK_MALICIOUS -------------------------------------------------------------------------------
+# gluetun's block list of malicious sites. gluetun turns it on unless told otherwise; it is off here
+# because a block list can catch IPTV, guide or logo addresses and break playback.
+# Default: off (gluetun's own default is on)
+BLOCK_MALICIOUS=off
+
+
+# ----- HTTPPROXY -------------------------------------------------------------------------------------
+# gluetun's built-in HTTP proxy, which other programs could use to send traffic through the VPN.
+# Snappier Server does not need it.
+# Default: off
+HTTPPROXY=off
+```
+
+</details>
+
+Snappier Server also has its own VPN or proxy setting for provider traffic (dashboard: **Settings → IPTV Provider →
+Send provider traffic through a VPN or proxy**). Use that or gluetun, not both.
 
 ---
 
@@ -229,366 +1216,93 @@ After changing `.env`, apply it with `docker compose up -d`.
 
 There are two separate things to keep current:
 
-| What | How it updates |
+| What | How to update |
 |---|---|
-| **Snappier Server** (the app) | Restart the container: `docker compose restart`. It installs the newest release for your `SNAPPIER_VERSION`, or keeps the current one if nothing is newer. |
-| **The image** (Debian, FFmpeg, Comskip, scripts) | Rebuilt on the 1st of each month. Update with `docker compose pull && docker compose up -d`. |
+| **Snappier Server** | Restart the container: `docker compose restart`. It downloads the newest release on your `SNAPPIER_VERSION` channel, or keeps the cached one if nothing is newer. |
+| **The image** (Debian, FFmpeg, Comskip, scripts) | `docker compose pull && docker compose up -d`. A new image is built on the 1st of each month. |
 
-`SNAPPIER_VERSION` values:
+### Update channels and changelogs
 
-- `stable`: the latest stable release (recommended).
-- `beta`: the latest beta, for new features and fixes before they reach
-  stable.
-- An exact release such as `2.0.8-2`: stays on that build. Use it to roll
-  back or to hold a version.
+| `SNAPPIER_VERSION` | What runs |
+|---|---|
+| `stable` (default) | Released builds. |
+| `beta` | Test builds, which come out before the stable release. |
+| An exact release such as `2.0.8-2` | That build, until you change the line. Use it to hold a version or roll back. Releases older than 2.0.7 are refused. |
 
-> **This image needs Snappier Server 2.0.7 or newer.** Older releases rely on
-> helpers this image no longer carries (the metadata fixer, the catch-up
-> extension, the Comskip and catch-up stopgaps), so an exact release below
-> 2.0.7 is not supported. `stable` and `beta` are both newer.
+Release notes for every release, beta entries marked `(beta)`: [snappierserver.app/CHANGELOG.md](https://snappierserver.app/CHANGELOG.md)
 
-To see what is running and whether a start downloaded anything:
+Image tags:
 
-```bash
-docker logs snappier-server 2>&1 | grep snappier-select
+- `latest` (default): the newest build.
+- Dated tags in the form `YYYY.MM.DD-N` pin one build. Set one with `SNAPPIER_IMAGE_TAG` in `.env`.
+
+Each start shows what happened in the `Snappier Server version` part of `docker logs snappier-server`:
+
+```
+ Snappier Server version
+   Channel:         stable, released builds (SNAPPIER_VERSION=stable)
+   Installed:       2.0.7-15
+   Newest:          2.0.7-15
+   Status:          Up to date
+   Changelog:       https://snappierserver.app/CHANGELOG.md
 ```
 
-`running Snappier Server 2.0.8-2 (SNAPPIER_VERSION=beta)` alone means the
-cached build started. `downloading` and `signature verified` before it mean a
-new release was installed. Downloaded builds are kept in
+`Status:` is one of `Up to date`, `New version X found, downloading` followed by `Downloaded and signature verified`,
+`Pinned to X`, or `Site unreachable, starting the last verified build X`. Downloaded builds are kept in
 `DATA_DIR/.snappier-cli` (the newest three).
 
 ---
 
 ## Your files
 
-Everything is kept under `DATA_DIR` (`./data` beside the compose file by
-default):
+Everything is kept under `DATA_DIR` (`./data` next to the compose file by default). The folder is created on the first
+start.
 
 ```
 data/
+├── config.json     # Snappier Server's settings, including the API token
 ├── Recordings/     # Recordings
-├── Movies/         # Downloaded movies
+├── Movies/         # Downloaded films
 ├── TVSeries/       # Downloaded series
 ├── PVR/            # Recording rules and schedules
 ├── epg/            # Cached TV guide
-├── logs/           # Server and FFmpeg logs
+├── logs/           # Server, FFmpeg and Comskip resume logs
 ├── Xtream/         # Provider channel catalog
-├── .snappier-cli/  # Downloaded Snappier Server builds (newest three)
-└── config.json     # Snappier's settings, including the API token
+├── certs/          # Mounted read-only into the server at /opt/SnappierServer/certs
+└── .snappier-cli/  # Downloaded Snappier Server builds (the newest three)
 ```
 
-Back up `config.json` and `PVR/` to keep your setup and recording rules.
+To keep your setup and recording rules, back up `config.json` and `PVR/`.
 
-
-**API token.** Snappier creates one on first start and logs where to find it
-(`docker logs snappier-server | grep -i token`): in the dashboard's
-preferences, or as `api_token` in `config.json`. Only set `SNAPPIER_API_TOKEN`
-in `.env` if you want to pin your own.
-
----
-
-## VPN (optional)
-
-This setup runs [gluetun](https://github.com/qdm12/gluetun) next to Snappier
-and sends all of Snappier's traffic (provider logins, guides, streams,
-recordings) through your VPN. If the tunnel drops, gluetun blocks traffic
-instead of leaking it. It works with 40+ VPN providers. It replaces the setup
-above; it is not added on top of it.
-
-1. Make a folder named `snappier-server` and save these two files in it.
-   Keep `.env` private (`chmod 600 .env`).
-
-<details>
-<summary><code>docker-compose.vpn.yml</code></summary>
-
-```yaml
-########################################
-# Snappier Server, through a VPN (gluetun)
-#
-# A complete setup on its own (not an overlay): save this file and its .env
-# in one folder, then run:
-#   docker compose -f docker-compose.vpn.yml up -d
-#
-# All of Snappier's traffic (provider logins, guides, streams, recordings)
-# goes through gluetun. If the tunnel drops, gluetun blocks traffic rather
-# than leaking it. gluetun supports 40+ VPN providers; set yours in .env
-# (VPN_SERVICE_PROVIDER, VPN_TYPE and its auth variables). Every variable in
-# .env is passed to gluetun, so any gluetun setting works without editing
-# this file. Provider reference: https://github.com/qdm12/gluetun-wiki
-########################################
-
-services:
-  gluetun:
-    image: qmcgaw/gluetun:v3
-    container_name: snappier-gluetun
-    init: true
-    restart: unless-stopped
-    cap_add:
-      - NET_ADMIN
-    devices:
-      - /dev/net/tun:/dev/net/tun
-    # Snappier's ports are published here because snappier-server shares
-    # gluetun's network.
-    ports:
-      # [mackid1993] On your network, so the Snappier IPTV app can reach it
-      - "${HOST_PORT:-8000}:8000"
-    env_file:
-      - .env
-    environment:
-      # Let connections to Snappier's port through gluetun's firewall
-      FIREWALL_INPUT_PORTS: "${FIREWALL_INPUT_PORTS:-8000}"
-    volumes:
-      - ${GLUETUN_DIR:-./gluetun}:/gluetun
-    # [mackid1993] gluetun's own health check decides when the tunnel is up; a
-    # ping to a public address failed on VPNs that drop ICMP and kept Snappier
-    # from starting.
-
-  snappier-server:
-    image: ghcr.io/mackid1993/snappier-server:${SNAPPIER_IMAGE_TAG:-latest}
-    container_name: snappier-server
-    restart: unless-stopped
-
-    # [mackid1993] GPU acceleration (see "GPU acceleration" in the README).
-    runtime: ${DOCKER_RUNTIME:-runc} # NVIDIA only. Set DOCKER_RUNTIME=nvidia. Requires the NVIDIA driver and NVIDIA Container Toolkit on the host
-    devices:
-      - ${GPU_DEVICE:-/dev/null} # Intel or AMD only. Set GPU_DEVICE=/dev/dri. The default /dev/null always exists and does nothing
-
-    # Route all traffic through gluetun
-    network_mode: service:gluetun
-    depends_on:
-      gluetun:
-        condition: service_healthy
-    labels:
-      - com.centurylinklabs.watchtower.depends-on=snappier-gluetun
-
-    env_file:
-      - .env
-
-    environment:
-      # [mackid1993] Snappier Server build, installed at container start:
-      #   stable (default), beta, or an exact release such as 2.0.8-2 (2.0.7 or newer)
-      SNAPPIER_VERSION: "${SNAPPIER_VERSION:-stable}"
-      TZ: "${TZ:-UTC}"
-      # [mackid1993] Snappier's own settings (TV guide, remux, commercial
-      # detection, download limits) are set in its dashboard and kept in
-      # config.json. They are not passed in here.
-
-    volumes:
-      # [mackid1993] The whole data folder (config.json, PVR, epg, logs,
-      # Recordings, Movies, TVSeries, the Xtream catalog and the downloaded
-      # Snappier builds in .snappier-cli). Defaults to ./data beside this
-      # file; override DATA_DIR in .env. Mounting config.json on its own, as
-      # the original does, makes Docker create a directory on a fresh install
-      # and the server restart-loops.
-      - ${DATA_DIR:-./data}:/root/SnappierServer
-      - ${DATA_DIR:-./data}/certs:/opt/SnappierServer/certs:ro
-
-networks:
-  default:
-    enable_ipv6: false
-```
-
-</details>
-
-<details>
-<summary><code>.env</code></summary>
-
-```sh
-# ============================================================
-# Snappier Server — .env for docker-compose.vpn.yml (with a VPN)
-#
-# Save as .env next to docker-compose.vpn.yml. Fill in PUBLIC_BASE_URL and
-# the VPN section at the end (marked [REQUIRED]); everything else has safe
-# defaults.
-# ============================================================
-
-# ---------- Image ----------
-# Which pre-built image tag to pull from GHCR ("latest" for always-current).
-SNAPPIER_IMAGE_TAG=latest
-
-# [mackid1993] Snappier Server build, downloaded and signature-checked at
-# container start. A build is downloaded once and cached in
-# $DATA_DIR/.snappier-cli; later starts only download when a newer release
-# exists.
-#   stable    latest stable release (default)
-#   beta      latest beta
-#   2.0.8-2   that exact release (2.0.7 or newer; older releases
-#             do not work with this image)
-SNAPPIER_VERSION=stable
-
-# [mackid1993] GPU acceleration (FFmpeg video encoding). Leave both unset
-# for CPU only.
-#   Intel or AMD: GPU_DEVICE=/dev/dri
-#   NVIDIA:       DOCKER_RUNTIME=nvidia  (needs the NVIDIA Container Toolkit)
-GPU_DEVICE=
-DOCKER_RUNTIME=
-
-# [mackid1993] Threads each Comskip scan runs on (default 4; 0 leaves it
-# to Comskip). Raise it for faster scans on a large CPU.
-#COMSKIP_THREADS=4
-
-# ---------- Core ----------
-# [mackid1993] Port for the web UI and the Snappier IPTV app, on your network
-# (the container always listens on 8000).
-HOST_PORT=8000
-
-# [REQUIRED]
-# [mackid1993] Address the Snappier IPTV app uses to reach this server, e.g.
-# http://192.168.1.50:8000. Required with the VPN: inside gluetun the
-# server would otherwise give the app its internal Docker address and
-# playback fails.
-PUBLIC_BASE_URL=
-
-# IANA timezone. See: https://en.wikipedia.org/wiki/List_of_tz_database_time_zones
-# Leave as UTC if unsure.
-TZ=UTC
-
-# [mackid1993] The user the server runs as, and owner of everything it writes.
-# 99:100 is Unraid's nobody:users; elsewhere use your own (run `id`), for
-# example 1000:1000. UMASK 0000 lets recordings be deleted over SMB.
-PUID=99
-PGID=100
-UMASK=0000
-
-# API token. LEAVE BLANK — Snappier auto-generates one on first launch and
-# stores it in data/config.json. Find it in the Dashboard Settings or in
-# config.json after the container starts.
-#
-# Only set this if you want to PIN a specific token across rebuilds.
-# Setting it here will overwrite whatever Snappier generates.
-SNAPPIER_API_TOKEN=
-
-# Host directory holding all persistent data (recordings, movies, series, epg,
-# logs, config). Will be created on first boot. Relative paths are resolved
-# against the directory containing docker-compose.yml.
-DATA_DIR=./data
-
-# ============================================================
-# VPN (gluetun)
-#
-# gluetun supports 40+ providers (NordVPN, Mullvad, ProtonVPN, PIA,
-# Surfshark, AirVPN, ...). Pick yours and set the required vars.
-# Full reference: https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers
-# ============================================================
-
-# [REQUIRED]
-# Provider name in lowercase. Examples: nordvpn | mullvad | protonvpn |
-# private internet access | surfshark | airvpn | custom
-VPN_SERVICE_PROVIDER=
-
-# wireguard | openvpn (provider-dependent — check gluetun docs)
-VPN_TYPE=wireguard
-
-# --- WireGuard auth (when VPN_TYPE=wireguard) ---
-# Most providers: just the private key. Mullvad/AirVPN also need addresses.
-WIREGUARD_PRIVATE_KEY=
-#WIREGUARD_PRESHARED_KEY=
-#WIREGUARD_ADDRESSES=
-
-# --- OpenVPN auth (when VPN_TYPE=openvpn) ---
-#OPENVPN_USER=
-#OPENVPN_PASSWORD=
-
-# --- Server selection (all optional, all provider-dependent) ---
-# Country / region / city / hostname filters. Leave blank for "any server".
-SERVER_COUNTRIES=
-SERVER_CITIES=
-#SERVER_REGIONS=
-#SERVER_HOSTNAMES=
-
-# gluetun's own folder (its settings and, for a custom provider,
-# wireguard/wg0.conf). Relative paths are resolved against this folder.
-GLUETUN_DIR=./gluetun
-
-# --- gluetun runtime knobs ---
-# Ports allowed through gluetun's firewall (must include 8000 for Snappier).
-FIREWALL_INPUT_PORTS=8000
-# gluetun HTTP control server (off 8000 to avoid colliding with snappier-server).
-HTTP_CONTROL_SERVER_ADDRESS=:8001
-# Networks that stay outside the tunnel, if devices on them can't reach the
-# server (for example your LAN and Tailscale: 192.168.1.0/24,100.64.0.0/10).
-FIREWALL_OUTBOUND_SUBNETS=
-DNS_PLAINTEXT_ADDRESS=9.9.9.9
-BLOCK_MALICIOUS=off
-HTTPPROXY=off
-```
-
-</details>
-
-2. Fill in the `[REQUIRED]` lines in `.env`:
-
-   - `PUBLIC_BASE_URL`: the address the app uses, such as
-     `http://192.168.1.50:8000`. Behind the VPN the server can't see your
-     network address and would hand the app its internal Docker address, so
-     playback would fail.
-   - Your VPN provider at the end of the file. For example, Mullvad over
-     WireGuard:
-
-     ```sh
-     VPN_SERVICE_PROVIDER=mullvad
-     VPN_TYPE=wireguard
-     WIREGUARD_PRIVATE_KEY=<your key>
-     SERVER_COUNTRIES=Sweden
-     ```
-
-     Your provider's variable names are in the
-     [gluetun wiki](https://github.com/qdm12/gluetun-wiki/tree/main/setup/providers).
-
-3. In that folder, start it:
-
-   ```bash
-   docker compose -f docker-compose.vpn.yml up -d
-   ```
-
-   The everyday commands below work the same with
-   `-f docker-compose.vpn.yml` added after `docker compose`.
-
-The VPN settings beyond the main table:
-
-| Variable | Default | What it does |
-|---|---|---|
-| `PUBLIC_BASE_URL` | empty | Required. The address the app uses, such as `http://192.168.1.50:8000`. |
-| `VPN_SERVICE_PROVIDER`, `VPN_TYPE`, `WIREGUARD_PRIVATE_KEY`, ... | empty, `wireguard` | Your VPN provider and its login. Any [gluetun setting](https://github.com/qdm12/gluetun-wiki) works here. |
-| `FIREWALL_OUTBOUND_SUBNETS` | empty | Networks that stay outside the tunnel, if devices on them can't reach the server. For example `192.168.1.0/24,100.64.0.0/10` for your LAN and Tailscale. |
-| `GLUETUN_DIR` | `./gluetun` | gluetun's own folder. |
-
-Snappier Server also has its own VPN/proxy setting (dashboard: **Settings →
-IPTV Provider → Send provider traffic through a VPN or proxy**). Use that or
-gluetun, not both.
+**API token.** Leave `SNAPPIER_API_TOKEN` empty and Snappier Server creates its own token on the first start. It is
+shown in the dashboard's preferences and stored as `api_token` in `config.json`. Set `SNAPPIER_API_TOKEN` only to use a
+token of your choice; it is then written into `config.json` at every start.
 
 ---
 
 ## GPU acceleration
 
-The container detects the GPU itself and uses it for video encoding:
+| GPU | Set in `.env` | Comskip decoding | Video encodes |
+|---|---|---|---|
+| Intel (Broadwell and newer) | `GPU_DEVICE=/dev/dri` | Quick Sync | Quick Sync |
+| AMD | `GPU_DEVICE=/dev/dri` | CPU | VA-API |
+| NVIDIA | `DOCKER_RUNTIME=nvidia` and `NVIDIA_VISIBLE_DEVICES=all` | NVDEC | NVENC |
+| None | nothing | CPU | CPU |
 
-| GPU | Set in `.env` | A video encode uses |
-|---|---|---|
-| Intel (Broadwell and newer) | `GPU_DEVICE=/dev/dri` | Quick Sync |
-| AMD | `GPU_DEVICE=/dev/dri` | VA-API |
-| NVIDIA | `DOCKER_RUNTIME=nvidia` | NVENC |
-
-- Comskip runs on the CPU. On a GPU only its decoding moves, while its
-  analysis, which is most of the work, stays on the CPU and every frame is
-  copied back: measured on a 12th-gen Intel iGPU, the same CPU work per
-  frame, only slower.
-- Each GPU encoder is tried once with one frame; an encode the GPU cannot
-  do stays on the CPU.
-- Snappier Server does not re-encode video today: recording, remuxing,
-  catch-up downloads and live playback copy the stream. If an FFmpeg call
-  does encode video with x264 or x265, it is moved to the GPU above, with
-  x264-only options translated. There is no setting to turn that off.
-- `SNAPPIER_GPU=intel`, `amd`, `nvidia` or `none` in `.env` overrides the
-  detection, for hosts where it guesses wrong.
+- Each GPU encoder is tested once with a single frame. An encode the GPU cannot do stays on the CPU.
+- A Comskip scan that fails on the GPU is run again on the CPU. Comskip's analysis itself always runs on the CPU; only
+  decoding moves to the GPU.
+- Recording, remuxing and catch-up copy the stream without re-encoding, so they never use the GPU and barely use the
+  CPU.
 - NVIDIA needs the NVIDIA driver and the
   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
-  on the host.
-- The Intel and AMD drivers come with Jellyfin's FFmpeg.
-- Recording and remuxing copy the stream without re-encoding, so they barely
-  use the CPU with or without a GPU.
+  on the host. The Intel and AMD drivers come with Jellyfin's FFmpeg.
+- If detection guesses wrong, set `SNAPPIER_GPU` to `intel`, `amd`, `nvidia` or `none` in `.env`. `none` keeps
+  everything on the CPU.
+- If the host has more than one render node, set `SNAPPIER_GPU_NODE` to the one to use, for example
+  `/dev/dri/renderD129`.
 
-Check that the GPU works (Intel or AMD); it prints `GPU-OK`:
+To check that an Intel or AMD GPU works, run this. It prints `GPU-OK` on success:
 
 ```bash
 docker exec snappier-server ffmpeg.real -hide_banner -loglevel error -init_hw_device vaapi=va:/dev/dri/renderD128 -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 3 -vf format=nv12,hwupload -c:v h264_vaapi -f null - && echo GPU-OK
@@ -598,52 +1312,49 @@ docker exec snappier-server ffmpeg.real -hide_banner -loglevel error -init_hw_de
 
 ## Commercial detection
 
-With **Enable Commercial Skipping** switched on in the dashboard's Settings,
-Comskip runs on each finished recording and writes a `.edl` file next to it
-marking the commercial breaks, which players use to skip them. It takes a few
-minutes per recording, on the CPU. The image has its own Comskip and tuning file. To use a tuning file of your own,
-put it in the data folder and set `COMSKIP_INI` in `.env` to its path inside
-the container (the data folder is `/root/SnappierServer` there).
+With **Enable Commercial Skipping** switched on in the dashboard's Settings, Comskip scans each finished recording and
+writes a `.edl` file next to it that marks the commercial breaks. Players use it to skip them.
 
-Each scan runs on 4 threads. To change that, set `COMSKIP_THREADS` in
-`.env` (for example `COMSKIP_THREADS=8` for a faster scan on a large CPU, or
-`2` on a small one; `0` leaves it to Comskip) and recreate the container.
+| Variable | Default | What it does |
+|---|---|---|
+| `COMSKIP_THREADS` | `4` | Threads per scan. Raise it on a large CPU, lower it on a small one. `0` lets Comskip choose. |
+| `SNAPPIER_COMSKIP_AT_ONCE` | `2` | How many scans run at the same time. Read by Snappier Server itself. |
+| `COMSKIP_INI` | the image's own file | Path **inside the container** to a tuning file of your own. Put the file in the data folder and set, for example, `COMSKIP_INI=/root/SnappierServer/comskip.ini`. |
 
-Snappier Server starts the scan when a recording ends and does not start it
-again after a restart. If the container is stopped in the middle of a scan,
-this image runs that scan again about a minute after the next start
-(`logs/comskip_resume.log` in the data folder says what it picked up). Each
-recording is retried once only (`Recordings/.comskip-resume-done`), since a
-scan that finds no commercials leaves the same traces as a cut-off one.
+Recreate the container after changing them: `docker compose up -d`.
+
+**Scans cut short by a stop.** Snappier Server starts a scan only when a recording finishes. If the container stops
+during a scan, this image runs that scan again shortly after the next start. `logs/comskip_resume.log` in the data
+folder records what it picked up. Each recording is retried once (tracked in `Recordings/.comskip-resume-done`),
+because a scan that finds no commercials leaves the same traces as one that was cut short.
+
+**Why markers can appear some minutes after a long recording ends.** A long recording is made in parts, and the parts
+are scanned two at a time (`SNAPPIER_COMSKIP_AT_ONCE`), so the last markers arrive after the last parts are scanned.
 
 ---
 
-## On a VPS or other public server
+## On a VPS
 
-- **The port is open on every address.** Docker publishes `HOST_PORT` on all
-  of the host's addresses and adds its own firewall rules, which bypass
-  `ufw`. On a server with a public IP, bind it to one address in the compose
-  file, for example `"127.0.0.1:${HOST_PORT:-8000}:8000"` behind a reverse
-  proxy, or `"<tailscale-ip>:${HOST_PORT:-8000}:8000"`.
-- **Memory.** No limit is set, because a limit that is reached stops the
-  container in the middle of recordings. To set one anyway, add
-  `mem_limit: 8g` (or more) under `snappier-server` in the compose file.
-- **Not root.** The server runs as `PUID`:`PGID` (default `99`:`100`); see
-  "Every variable" under [Advanced](#advanced).
+- **The port.** Leave `HOST_IP` empty and put a reverse proxy (Caddy, nginx, Cloudflare Tunnel, Tailscale Serve) in
+  front on the same machine, or set `HOST_IP` to the machine's Tailscale IP. See
+  [Who can reach the server](#who-can-reach-the-server).
+- **Memory.** There is no limit by default. Set `MEM_LIMIT` (for example `8g`) to add one. A container that reaches
+  the limit is stopped, recordings in progress included, so make it generous.
+- **Not root.** The server runs as `PUID`:`PGID`. See [Choosing PUID and PGID](#choosing-puid-and-pgid).
 
 ---
 
 ## Everyday commands
 
-Run these in the folder with the compose file. For the VPN setup, add
-`-f docker-compose.vpn.yml` after `docker compose`:
+Run these in the folder with the compose file. For the VPN setup, add `-f docker-compose.vpn.yml` after
+`docker compose`.
 
 ```bash
-docker compose up -d                                 # start, or apply .env changes
-docker compose restart                               # restart (picks up a new Snappier release)
-docker compose pull && docker compose up -d          # update the image
-docker compose logs -f snappier-server               # follow the server's log
-docker compose down                                  # stop and remove the containers (your data stays)
+docker compose up -d                          # start, or apply .env changes
+docker compose restart                        # restart (picks up a new Snappier Server release)
+docker compose pull && docker compose up -d   # update the image
+docker compose logs -f snappier-server        # follow the server's log
+docker compose down                           # stop and remove the containers (your data stays)
 ```
 
 ---
@@ -651,50 +1362,90 @@ docker compose down                                  # stop and remove the conta
 ## Troubleshooting
 
 <details>
-<summary>The dashboard or the app can't reach the server</summary>
+<summary>The app or the dashboard cannot connect</summary>
 
-- Use the Docker host's IP and `HOST_PORT` (default `8000`):
-  `http://<docker-host-ip>:8000`.
-- Make sure the host's firewall allows that port from your network.
-- With the VPN, see the `FIREWALL_OUTBOUND_SUBNETS` note under [VPN](#vpn-optional).
-
-</details>
-
-<details>
-<summary>The dashboard works but playback in the app fails (VPN)</summary>
-
-Set `PUBLIC_BASE_URL` in `.env` to the address the app uses, such as
-`http://192.168.1.50:8000`, then `docker compose up -d`. Restart the app so it
-fetches fresh stream addresses.
+- Look for the address line at the top of `docker logs snappier-server`: `Dashboard and app address: ...`. If it is
+  `http://127.0.0.1:8000` with a `NOTE`, `HOST_IP` is empty and only the Docker host itself can connect. Set it to
+  the host's LAN IP and run `docker compose up -d`. See [Who can reach the server](#who-can-reach-the-server).
+- Connect to `http://<HOST_IP>:<HOST_PORT>` (default port `8000`).
+- With the VPN setup, set `FIREWALL_OUTBOUND_SUBNETS` to your LAN subnet. See [VPN (optional)](#vpn-optional).
 
 </details>
 
 <details>
-<summary>The server doesn't start after a restart</summary>
+<summary>The dashboard works but playback in the app fails (VPN setup)</summary>
 
-Check the selector's lines in the log:
+Set `PUBLIC_BASE_URL` in `.env` to the address the app uses, such as `http://192.168.1.50:8000`, and run
+`docker compose -f docker-compose.vpn.yml up -d`. Then restart the app so it fetches fresh stream addresses.
+
+</details>
+
+<details>
+<summary>Permission errors, or files owned by the wrong user</summary>
+
+- Check `PUID` and `PGID` in `.env` against `id <user>` on the host. See
+  [Choosing PUID and PGID](#choosing-puid-and-pgid).
+- At every start the container fixes ownership in the data folder and then runs a write test. Read the
+  `User and permissions` lines at the start of the log:
+
+  ```bash
+  docker logs snappier-server 2>&1 | head -n 40
+  ```
+
+  `Ownership: all correct` or `Ownership: N item(s) fixed` is fine. `Ownership: WARNING: N of M item(s) could not be
+  given to ...` and `Write test: FAILED  <folder>: ... cannot write here` mean the data folder is on a share or file
+  system that refuses ownership changes (NFS, SMB, a Proxmox LXC bind mount). Fix the permissions on the host, or set
+  `PUID` and `PGID` to the IDs that already own the folder; see [Choosing PUID and PGID](#choosing-puid-and-pgid).
+
+</details>
+
+<details>
+<summary>The server does not start</summary>
 
 ```bash
-docker logs snappier-server 2>&1 | grep snappier-select
+docker logs snappier-server 2>&1 | head -n 60
 ```
 
-- `could not reach https://snappierserver.app ... and no verified build is
-  cached`: the first start needs internet access to download Snappier
-  Server. Check the host's (or the VPN's) connection; the container retries
-  on every restart.
-- `SNAPPIER_VERSION must be stable, beta or a release`: fix the value in
-  `.env`.
-- `SIGNATURE CHECK FAILED`: the download didn't match the publisher's
-  signature and was not used. Try again later.
+Look at the `Snappier Server version` part:
+
+- `Status: Site unreachable, and no verified build is cached; cannot start`: the first start needs internet access to
+  download Snappier Server. The `Site error:` line above it gives the reason. Check the host's (or the VPN's)
+  connection; the container tries again at every restart.
+- `ERROR: SNAPPIER_VERSION must be stable, beta or a release like 2.0.8-2`: fix the value in `.env`.
+- `Status: SIGNATURE CHECK FAILED for X, not using it`: the download did not match the publisher's signature and was
+  not used. Try again later.
+- `ERROR: ... is missing or not executable` under `Data and settings`: the server program was not installed; the lines
+  above it say why.
+
+</details>
+
+<details>
+<summary>The GPU is not used</summary>
+
+- Intel or AMD: check that `GPU_DEVICE=/dev/dri` is set and run the test command under
+  [GPU acceleration](#gpu-acceleration).
+- NVIDIA: check that `DOCKER_RUNTIME=nvidia` is set and that the NVIDIA Container Toolkit is installed on the host.
+- If detection picks the wrong GPU, set `SNAPPIER_GPU`. With several render nodes, set `SNAPPIER_GPU_NODE`.
+- Recording, remuxing and catch-up never use the GPU; that is expected.
 
 </details>
 
 <details>
 <summary>Commercial detection uses a lot of CPU</summary>
 
-Pass in a GPU (see [GPU acceleration](#gpu-acceleration)), or switch
-**Enable Commercial Skipping** off in the dashboard's Settings if you don't
-skip commercials.
+Lower `COMSKIP_THREADS` or `SNAPPIER_COMSKIP_AT_ONCE`. On Intel or NVIDIA, passing in the GPU moves Comskip's decoding
+off the CPU. If you do not skip commercials, switch **Enable Commercial Skipping** off in the dashboard's Settings.
+
+</details>
+
+<details>
+<summary>Where the logs are</summary>
+
+| Log | Where |
+|---|---|
+| Container output (start-up summary, then the server's own output) | `docker logs snappier-server` |
+| Snappier Server and FFmpeg logs (`ffmpeg_wrapper.log`, provider logins masked) | `logs/` in the data folder |
+| Resumed Comskip scans | `logs/comskip_resume.log` in the data folder |
 
 </details>
 
@@ -707,8 +1458,8 @@ docker compose pull
 docker compose up -d
 ```
 
-To also reset Snappier's settings, delete `data/config.json` before starting.
-Deleting the whole `data/` folder **also deletes your recordings**.
+To also reset Snappier Server's settings, delete `data/config.json` before starting. Deleting the whole `data/` folder
+**also deletes your recordings**.
 
 </details>
 
@@ -719,179 +1470,129 @@ Deleting the whole `data/` folder **also deletes your recordings**.
 <details>
 <summary>Build the image yourself</summary>
 
-The compose files only pull the published image; they do not build. To use
-an image you built yourself, build it from a clone of the repository under
-the same name, then start as usual:
+The compose files only pull the published image. To use an image you built yourself, build it from a clone of this
+repository under the same name, then start as usual:
 
 ```bash
 docker build -t ghcr.io/mackid1993/snappier-server:latest .
 docker compose up -d
 ```
 
-Compose uses the image you built as long as you don't run
-`docker compose pull`.
-
-The build installs the newest `jellyfin-ffmpeg8` from Jellyfin's apt
-repository and compiles upstream Comskip against it.
+Compose uses your image as long as you do not run `docker compose pull`. The build installs the newest
+`jellyfin-ffmpeg8` from Jellyfin's apt repository, compiles upstream Comskip against it, and runs the build-time tests.
 
 </details>
 
 <details>
 <summary>Every variable</summary>
 
-Each setup's `.env` (under [Install](#install) and [VPN](#vpn-optional)) has
-the settings a setup needs. These are also read if you add them to `.env`:
+Defaults apply when a line is empty or missing. Every variable in `.env` reaches the container.
+
+**Image and server**
 
 | Variable | Default | What it does |
 |---|---|---|
-| `PUID`, `PGID` | `99`, `100` | The user and group the server runs as and that own everything it writes (Unraid's `nobody`:`users`). Elsewhere use your own IDs (`id`). The data folder is handed to them once on the first start after a change. The user joins the group that owns `/dev/dri` itself. |
-| `UMASK` | `0000` | Permissions of new files (`0000` lets recordings be deleted over SMB). |
-| `COMSKIP_THREADS` | `4` | Threads each commercial scan runs on. `0` leaves it to Comskip. See [Commercial detection](#commercial-detection). |
-| `COMSKIP_INI` | the image's own file | A Comskip tuning file of your own. See [Commercial detection](#commercial-detection). |
-| `SNAPPIER_GPU` | detected | `intel`, `amd`, `nvidia` or `none`, for a host where the GPU detection guesses wrong. `none` keeps everything on the CPU. See [GPU acceleration](#gpu-acceleration). |
-| `SNAPPIER_GPU_NODE` | first render node | The `/dev/dri/renderD*` node to use when the host passes in more than one. |
-| `CATCHUP_AUDIO_BITRATE` | `384k` | Audio bitrate when converting a recording to `.mkv` has to re-encode its audio (the name is kept from the original image). |
+| `SNAPPIER_IMAGE_TAG` | `latest` | Which image tag to pull. Dated tags (`YYYY.MM.DD-N`) pin one build. |
+| `SNAPPIER_VERSION` | `stable` | Which Snappier Server is downloaded and run at each start: `stable` (released builds), `beta` (test builds, out first), or an exact release such as `2.0.8-2`. Releases older than 2.0.7 are refused. A restart updates the server. Each download is checked against the publisher's signature, and the last good build is kept in `DATA_DIR/.snappier-cli`. Release notes: [snappierserver.app/CHANGELOG.md](https://snappierserver.app/CHANGELOG.md). |
 
-Snappier Server itself also reads these (only when it starts, so recreate the
-container after changing them):
+**Network**
 
 | Variable | Default | What it does |
 |---|---|---|
-| `SNAPPIER_COMSKIP_AT_ONCE` | `2` | How many Comskip scans run at the same time. |
-| `SNAPPIER_RECORDING_SILENCE_SECONDS` | `10` | Seconds without data from the provider before a recording closes the connection and carries on in a new part. |
+| `HOST_IP` | empty (`127.0.0.1`) | The address of this machine that the port is opened on. Empty means only this machine can connect, so the Snappier IPTV app cannot. Set the machine's LAN IP (for example `192.168.1.50`). A Tailscale IP limits it to the tailnet. `0.0.0.0` opens it on every address, a public one included; Docker's published ports are not blocked by `ufw` or `firewalld`. Empty is right for a VPS or a reverse proxy on the same machine. |
+| `HOST_PORT` | `8000` | The port on the machine. The container always listens on `8000` inside. |
+| `PUBLIC_BASE_URL` | empty | VPN setup only, and required there. The address the app uses to reach the server, for example `http://192.168.1.50:8000`. Without it, the server gives the app an internal Docker address and playback fails. |
 
-The compose files read `SNAPPIER_IMAGE_TAG`, `SNAPPIER_VERSION`, `GPU_DEVICE`,
-`DOCKER_RUNTIME`, `HOST_PORT`, `TZ`, `DATA_DIR` and, for the VPN setup,
-`GLUETUN_DIR` and `FIREWALL_INPUT_PORTS`; each setup's `.env` describes them.
-The VPN's own settings are gluetun's, described in its `.env` and the
-[gluetun wiki](https://github.com/qdm12/gluetun-wiki).
+**User and permissions**
 
-Everything else is set in Snappier's dashboard.
+| Variable | Default | What it does |
+|---|---|---|
+| `PUID` | `1000` | The user the server runs as and that owns everything it writes. See [Choosing PUID and PGID](#choosing-puid-and-pgid) for each platform. |
+| `PGID` | `1000` | The group the server runs as and that owns everything it writes. At each start, anything in the data folder not owned by `PUID`:`PGID` is fixed. |
+| `UMASK` | `0000` | Permissions of new files. `0000` makes files deletable by anyone, which helps with SMB shares. `0022` is the usual Linux default. |
+
+**Storage and time**
+
+| Variable | Default | What it does |
+|---|---|---|
+| `DATA_DIR` | `./data` | The host folder that holds everything: settings (`config.json`), guide, logs, recordings (`Recordings`), films (`Movies`), series (`TVSeries`) and downloaded server builds. Relative paths are relative to the compose file's folder. Created on the first start. |
+| `TZ` | `UTC` | IANA time zone, for example `America/New_York`. Used for recording times. |
+
+**Hardware**
+
+| Variable | Default | What it does |
+|---|---|---|
+| `GPU_DEVICE` | empty (`/dev/null`, no GPU) | Set `/dev/dri` for an Intel or AMD GPU. Intel: Quick Sync for video encodes and Comskip. AMD: VA-API video encodes, Comskip on the CPU. |
+| `DOCKER_RUNTIME` | empty (`runc`) | Set `nvidia` for an NVIDIA GPU (NVENC encodes, NVDEC for Comskip). Needs the NVIDIA driver and the NVIDIA Container Toolkit on the host. |
+| `NVIDIA_VISIBLE_DEVICES` | empty (`void`, no GPU) | Which NVIDIA GPU the container gets: `all`, or one GPU's UUID from `nvidia-smi -L`. Set it together with `DOCKER_RUNTIME=nvidia`. |
+| `NVIDIA_DRIVER_CAPABILITIES` | empty (`compute,video,utility`) | Driver parts passed in; `video` is what NVENC and NVDEC need. Leave it empty. |
+| `MEM_LIMIT` | empty (no limit) | Optional memory limit, such as `8g`. A container that reaches it is stopped, recordings in progress included, so make it generous. |
+
+**Server login**
+
+| Variable | Default | What it does |
+|---|---|---|
+| `SNAPPIER_API_TOKEN` | empty | Leave empty and Snappier Server creates its own token on the first start (shown in the dashboard's preferences and kept in `config.json`). Set it only to use a token of your choice; it is then written into `config.json` at every start. Keep `.env` private (`chmod 600 .env`). |
+
+**Commercial detection** (optional, commented out in `.env`)
+
+| Variable | Default | What it does |
+|---|---|---|
+| `COMSKIP_THREADS` | `4` | Threads per Comskip scan. `0` lets Comskip choose. |
+| `SNAPPIER_COMSKIP_AT_ONCE` | `2` | How many scans run at the same time. Read by Snappier Server itself. |
+| `COMSKIP_INI` | the image's own file | Path inside the container to your own tuning file, for example `/root/SnappierServer/comskip.ini` for a file in the data folder. |
+
+**Advanced** (optional, commented out in `.env`)
+
+| Variable | Default | What it does |
+|---|---|---|
+| `SNAPPIER_GPU` | detected | `intel`, `amd`, `nvidia` or `none`, if GPU detection guesses wrong. |
+| `SNAPPIER_GPU_NODE` | first matching render node | The `/dev/dri/renderD*` node to use when there are several. |
+| `REMUX_AUDIO_BITRATE` | `384k` | AAC bitrate for the second conversion run, used only when copying a recording's audio into `.mkv` fails and the audio is re-encoded. If it is not set, the older name `CATCHUP_AUDIO_BITRATE` is read. A value that is not a bitrate (such as `192k`, `384k` or `256000`) falls back to `384k`, with a line in `logs/ffmpeg_wrapper.log`. |
+| `SNAPPIER_RECORDING_SILENCE_SECONDS` | `10` | Seconds without data from the provider before a recording reconnects and continues in a new part. Read by Snappier Server itself. |
+
+**VPN** (`example.vpn.env` only; these are gluetun's own variables, see the
+[gluetun wiki](https://github.com/qdm12/gluetun-wiki))
+
+| Variable | Default | What it does |
+|---|---|---|
+| `VPN_SERVICE_PROVIDER` | empty, required | Provider name in lowercase as gluetun names it: `mullvad`, `nordvpn`, `protonvpn`, `private internet access`, `surfshark`, `airvpn`, `custom` and others. |
+| `VPN_TYPE` | `wireguard` | `wireguard` or `openvpn`, depending on the provider. |
+| `WIREGUARD_PRIVATE_KEY` | empty | WireGuard private key (most providers). |
+| `WIREGUARD_PRESHARED_KEY` | empty | WireGuard preshared key (some providers). |
+| `WIREGUARD_ADDRESSES` | empty | WireGuard interface addresses (some providers; Mullvad and AirVPN need them). |
+| `OPENVPN_USER`, `OPENVPN_PASSWORD` | empty | OpenVPN login. |
+| `SERVER_COUNTRIES`, `SERVER_CITIES`, `SERVER_REGIONS`, `SERVER_HOSTNAMES` | empty | Optional server choice. |
+| `GLUETUN_DIR` | `./gluetun` | Host folder for gluetun's own data. |
+| `FIREWALL_INPUT_PORTS` | `8000` | Ports gluetun's firewall lets in. Must include `8000`. |
+| `FIREWALL_OUTBOUND_SUBNETS` | empty | LAN subnets the server may reach outside the tunnel, for example `192.168.1.0/24`, when the IPTV provider, a local guide source or your devices are on the LAN. |
+| `HTTP_CONTROL_SERVER_ADDRESS` | `:8001` | gluetun's control server, moved off `8000` so it does not collide with Snappier Server. |
+| `DNS_UPSTREAM_RESOLVER_TYPE`, `DNS_UPSTREAM_RESOLVERS` | `plain`, `quad9` | How gluetun's DNS server resolves names inside the tunnel: plain DNS to Quad9 (`9.9.9.9`, `149.112.112.112`). gluetun's own defaults are `dot` and `cloudflare`. These replace the older `DNS_PLAINTEXT_ADDRESS`. |
+| `BLOCK_MALICIOUS` | `off` | gluetun's malicious-domain blocklist, turned off. |
+| `HTTPPROXY` | `off` | gluetun's built-in HTTP proxy, turned off. |
+
+Everything else is set in Snappier Server's dashboard.
 
 </details>
 
 ---
 
-## Credits and thanks
-
-This image is built on
-**[RyDizz214/snappier-server-docker](https://github.com/RyDizz214/snappier-server-docker)**.
-The entrypoint, helper scripts, FFmpeg and Comskip
-wrappers and the compose files are his work, used here with credit (the
-source commit is recorded in [`UPSTREAM`](UPSTREAM)). A big thank you to
-RyDizz214 for all the hard work that went into his container; it is the
-foundation of everything here. If you prefer the original, please use his
-image.
-
-Snappier IPTV and Snappier Server are made by the Snappier developer
-([snappierserver.app](https://snappierserver.app),
-[snappieriptv.app](https://snappieriptv.app)). This repository only packages
-the server for Docker. Snappier Server is downloaded from its official site
-and remains under its own license.
-
-### Switching from the original image
-
-Your existing `data` folder works as is: it has the same folders this image
-uses. The simplest switch is to use the compose file above with your `.env`
-and add `SNAPPIER_VERSION`. To keep your own compose file instead, change the
-image, add the variable, and mount the whole data folder:
-
-```yaml
-services:
-  snappier-server:
-    image: ghcr.io/mackid1993/snappier-server:latest
-    environment:
-      SNAPPIER_VERSION: "stable"   # or "beta", or e.g. "2.0.8-2"
-    volumes:
-      - ./data:/root/SnappierServer   # replaces the per-folder mounts
-      - ./data/certs:/opt/SnappierServer/certs:ro
-```
-
-Your settings stay as they are. The original's guide, remux and commercial
-detection variables are not read by this image: those are Snappier's own
-settings, so check them once in the dashboard's Settings. For a GPU, add
-the lines from [GPU acceleration](#gpu-acceleration).
-
-### What changed from the original, file by file
-
-- **Dockerfile:** no Snappier Server built in; Debian 13 slim instead of
-  Ubuntu; Jellyfin's FFmpeg 8 package (`jellyfin-ffmpeg8`, redistributable,
-  with Quick Sync, VA-API and NVENC and its own GPU drivers) instead of
-  compiling FFmpeg, x264, x265, libvpx and opus; upstream Comskip compiled
-  against Jellyfin's FFmpeg libraries, so the image has one FFmpeg.
-- **`snappier-select.sh`** (new): creates the `PUID`:`PGID` user, gives it
-  the GPU's device groups and the data folder, then, as that user, installs
-  the build chosen by `SNAPPIER_VERSION`, verifies it, caches it and starts
-  the original entrypoint. The original image ran everything as root.
-- **Push notifications removed:** the notification webhook, the log monitor
-  that fed it, the health watcher and the TMDB lookup for notifications are
-  not in this image, with their variables and port `9080`. The log monitor
-  read `server.log` in the data folder, which current Snappier releases no
-  longer write, so no recording alert could fire. Snappier Server's own TMDB
-  metadata is not affected.
-- **Metadata fixer and catch-up extension removed:** `metadata_fixer.py`,
-  `xtream_cache.py`, the comskip wrapper's sidecar renaming, and the FFmpeg
-  wrapper's catch-up extension (`CATCHUP_EXTENSION_ENABLED`,
-  `CATCHUP_BUFFER_MINUTES`) with its `-readrate 0`. Both read the provider's
-  catch-up address from FFmpeg's command line, which Snappier Server 2.0.7 and
-  newer no longer pass (FFmpeg reads from the server's own relay), and the
-  server now names catch-up downloads and pads catch-up recovery itself.
-- **`entrypoint.sh`:** a `config.json` that cannot be read is left untouched
-  instead of being replaced by a file holding only the API token, and the
-  token is written through a temporary file.
-- **`entrypoint.sh`:** the port inside the container, the folders and the
-  shutdown wait are fixed values; the helpers' logs are written to `logs/` in
-  the data folder; the searches for the server program under other names are
-  removed, since `snappier-select.sh` always installs it in one place.
-- **`entrypoint.sh`:** the TV guide, guide interval, guide sources and remux
-  switches are no longer passed to the server at start. They are Snappier's
-  own settings, set in its dashboard; passed in at every start, they
-  overwrote what the dashboard had saved.
-- **`ffmpeg-wrapper.sh`:** uses FFmpeg's built-in AAC encoder where
-  `libfdk_aac` is requested, at the same bitrate and channel count.
-- **`ffmpeg-wrapper.sh`:** the original's extra network options (retrying on
-  HTTP 4xx and 5xx, longer timeouts) are removed, along with this image's
-  former live-recording restart loop; the server's own options are passed as
-  they are.
-- **`ffmpeg-wrapper.sh`:** the rewrite of the server's FFmpeg arguments for
-  live playback in the dashboard (`HLS_OPTIMIZE_ENABLED`) is removed; the
-  server's own arguments are used as they are.
-- **Host FFmpeg mode removed:** `docker-compose.host-ffmpeg.yml`,
-  `ffmpeg-host-shim.sh`, `ffprobe-wrapper.sh` and the `USE_HOST_FFMPEG` build
-  argument. The image always uses the FFmpeg it builds.
-- **`scripts/comskip-wrapper.sh`:** sets Comskip's thread count
-  (`COMSKIP_THREADS`) and runs Comskip on the CPU.
-- **`scripts/comskip_resume.sh`** (new): runs again the commercial scans a
-  container stop cut short.
-- **`docker-compose.yml`, `docker-compose.vpn.yml`, `example.env`,
-  `example.vpn.env`:** the VPN setup is a complete compose file with its own
-  `.env` instead of an overlay on the base file; the image
-  name, `SNAPPIER_VERSION`, one mount for the whole data folder instead of
-  per-folder mounts, the GPU lines, port `8000` on your network and
-  `PUBLIC_BASE_URL`; the notification,
-  Pushover, health watcher and `ALLOW_HTTP_HOSTS` settings and the unused
-  `SNAPPIER_SERVER_VERSION` build argument are removed. Settings that
-  Snappier's dashboard has are no longer variables: `ENABLE_EPG`,
-  `EPG_INTERVAL_HOURS`, `EPG_URLS_JSON`, `ENABLE_REMUX`, `ENABLE_COMSKIP`,
-  `DOWNLOAD_SPEED_LIMIT_MBS` and `USE_CURL_TO_DOWNLOAD`. `SNAPPIER_DOMAIN`,
-  which nothing read, is removed, and `COMSKIP_PATH`, `COMSKIP_INI` and the
-  Node.js memory options are set inside the image.
-- **Workflows** (new): the monthly and manual multi-arch build, and a weekly
-  keepalive commit so the schedule stays enabled.
-
-Changed and added lines in his files are marked `[mackid1993]`. Apart from
-those, and the parts taken out (notifications, the settings switches in
-`entrypoint.sh`, the dashboard playback rewrite in `ffmpeg-wrapper.sh` and
-the host FFmpeg mode in the Dockerfile), what remains of his files is as he
-wrote it.
-
 ## License
 
-mackid1993's work in this repository is under the [0BSD license](LICENSE):
-use it for anything, with no conditions, provided as is with no warranty and
-no liability. The files from RyDizz214's repository (see [`UPSTREAM`](UPSTREAM)),
-Snappier Server itself (see <https://snappierserver.app>) and the third-party
-software in the image (Jellyfin's FFmpeg, Comskip and others) remain under
-their own licenses; [NOTICE](NOTICE) lists what the license covers. Each
-image records the exact source of everything compiled into it in
-`/usr/share/doc/snappier-server/SOURCES` (see NOTICE).
+This repository is under the [MIT License](LICENSE). You are more than welcome to fork it and make it your own:
+change whatever you like, remix it, redistribute it, build on it, under the terms of the MIT License.
+
+Snappier Server is under its own license. It is downloaded when the container starts and is not part of this
+repository. Third-party software in the image (Jellyfin's FFmpeg, Comskip and Debian packages) keeps its own licenses.
+`/usr/share/doc/snappier-server/SOURCES` in the image records exactly what was built into it.
+
+---
+
+## Thanks
+
+This image grew out of [RyDizz214's snappier-server-docker](https://github.com/RyDizz214/snappier-server-docker), the
+first Docker packaging of Snappier Server. Thank you to RyDizz214 for getting it started.
+
+Thanks also to [Jellyfin](https://github.com/jellyfin/jellyfin-ffmpeg) for jellyfin-ffmpeg,
+[Comskip](https://github.com/erikkaashoek/Comskip) by Erik Kaashoek, and [gluetun](https://github.com/qdm12/gluetun)
+by Quentin McGaw.
