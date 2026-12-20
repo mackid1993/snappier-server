@@ -5,7 +5,7 @@
 #   FFmpeg video encodes go to Quick Sync (Intel), VA-API (AMD) or NVENC (NVIDIA)
 #   with x264-only options translated, and copies, CPU-only hosts and
 #   -filter_complex commands are left alone;
-#   Comskip gets no GPU options on any vendor (it decodes on the CPU).
+#   Comskip decodes with --qsv on Intel and --cuvid on NVIDIA (CPU on AMD), retrying on the CPU.
 #
 # Usage: gpu-split.test.sh [ffmpeg wrapper] [comskip wrapper]
 
@@ -51,8 +51,9 @@ c=$(ff none -reconnect 1 -timeout 10000000 -i http://127.0.0.1:9/x.ts -c copy ou
 has "$c" "-reconnect 1 -timeout 10000000 -i http://127.0.0.1:9/x.ts -c copy out.ts" "server's network options passed as they are"
 hasnt "$c" "-reconnect_on_http_error" "no retrying added on HTTP errors"; hasnt "$c" "-rw_timeout" "no timeouts added"
 
+# (The stand-in writes no output, so every remux attempt fails and the last one, C, shows.)
 c=$(ff intel -i in.ts -map 0 -c copy out.mkv)
-has "$c" "-c copy" "copy"; hasnt "$c" "_qsv" "copy"
+has "$c" "-c:v copy" "copy"; hasnt "$c" "_qsv" "copy"
 
 c=$(ff none "${ENC[@]}")
 has "$c" "-c:v libx264" "no GPU"
@@ -85,9 +86,16 @@ printf '#!/bin/bash\necho "$*" > "%s/cs"\nexit 0\n' "$WORK" > "$WORK/fake-cs"
 chmod +x "$WORK/fake-cs"
 cs() { : > "$WORK/cs"; SNAPPIER_GPU="$1" SNAPPIER_GPU_NODE=/dev/dri/renderD128 COMSKIP_REAL="$WORK/fake-cs" \
        "$CSW" --ini=x a.mkv > /dev/null 2>&1; cat "$WORK/cs"; }
-for v in intel amd nvidia none; do
-  c=$(cs $v); hasnt "$c" "--hwassist" "comskip $v (Comskip decodes on the CPU)"; has "$c" "--ini=x a.mkv" "comskip $v arguments"
-done
+c=$(cs intel);  has "$c" "--qsv --hwassist" "comskip intel (Quick Sync)"
+c=$(cs nvidia); has "$c" "--cuvid --hwassist" "comskip nvidia (NVDEC)"
+c=$(cs amd);    hasnt "$c" "--hwassist" "comskip amd (CPU)"
+c=$(cs none);   hasnt "$c" "--hwassist" "comskip none (CPU)"
+
+# A failed GPU run is repeated on the CPU.
+printf '#!/bin/bash\necho "$*" >> "%s/csr"\ncase " $* " in *" --qsv "*) exit 255 ;; esac\nexit 0\n' "$WORK" > "$WORK/fail-cs"
+chmod +x "$WORK/fail-cs"; : > "$WORK/csr"
+SNAPPIER_GPU=intel COMSKIP_REAL="$WORK/fail-cs" "$CSW" --ini=x r.mkv > /dev/null 2>&1; rc=$?
+[[ $rc -eq 0 && $(wc -l < "$WORK/csr") -eq 2 ]] && ! tail -1 "$WORK/csr" | grep -q -- --qsv || fail "a failed GPU run was not repeated on the CPU: $(cat "$WORK/csr")"
 
 # A stopped Comskip wrapper takes its Comskip with it.
 printf '#!/bin/bash\nsleep 30\n' > "$WORK/slow-cs"; chmod +x "$WORK/slow-cs"
@@ -96,4 +104,4 @@ wp=$!; sleep 1
 kill -TERM "$wp"; wait "$wp" 2>/dev/null; sleep 1
 if pgrep -f "slow-cs.*stop-test.mkv" > /dev/null; then pkill -f "slow-cs.*stop-test.mkv"; fail "comskip kept running after its wrapper was stopped"; fi
 
-echo "gpu-split test passed: Quick Sync/VA-API/NVENC encodes, copies, decoders and CPU-only untouched, Intel VA-API fallback, CPU fallback, Comskip on the CPU, stop passed on"
+echo "gpu-split test passed: Quick Sync/VA-API/NVENC encodes, copies, decoders and CPU-only untouched, Intel VA-API fallback, CPU fallback, Comskip Quick Sync/NVDEC with CPU retry, stop passed on"

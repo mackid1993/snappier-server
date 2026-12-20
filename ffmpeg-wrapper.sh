@@ -1,34 +1,83 @@
-#!/usr/bin/env bash
-set -euo pipefail
+#!/bin/bash
+# FFmpeg wrapper for the Snappier Server image, installed as /usr/local/bin/ffmpeg (and
+# /usr/bin/ffmpeg). It adjusts the server's command and hands it to the real FFmpeg:
+#   - libfdk_aac becomes FFmpeg's native AAC encoder when the real FFmpeg lacks it;
+#   - software video encodes move to the GPU (see map_video_encoder);
+#   - a .ts to .mkv stream copy (a "remux") goes to a hidden temporary file next to the
+#     .mkv, is checked, and only then renamed to the .mkv; if the copy fails it is repeated
+#     with only usable streams, then with the audio re-encoded. A .mkv this run did not
+#     write is never touched;
+#   - anything else runs with exec, so the server's stop signal reaches FFmpeg directly.
+#
+# Settings: FFMPEG_REAL (default /usr/bin/ffmpeg.real), FFPROBE (default /usr/bin/ffprobe),
+# LOG_FILE (default /root/SnappierServer/logs/ffmpeg_wrapper.log), REMUX_AUDIO_BITRATE
+# (default 384k; the older CATCHUP_AUDIO_BITRATE is still read).
+# Sourcing this file only defines things (the build tests rely on that).
 
-# -------- Config (env tunables) --------
+# Strict mode only when executed, so sourcing never changes the caller's shell options.
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  set -euo pipefail
+fi
 
-# [mackid1993] The server's own network and reconnect options are passed to FFmpeg as they are. Since
-# 2.0.7 the server records through its own local relay and handles a source that drops itself, so the
-# wrapper adds nothing to them.
-FFMPEG_REAL="/usr/bin/ffmpeg.real"
+FFMPEG_REAL="${FFMPEG_REAL:-/usr/bin/ffmpeg.real}"
+FFPROBE="${FFPROBE:-/usr/bin/ffprobe}"
+LOG_FILE="${LOG_FILE:-/root/SnappierServer/logs/ffmpeg_wrapper.log}"
 
-# Logging
-LOG_FILE="/root/SnappierServer/logs/ffmpeg_wrapper.log"
-LOG_MAX_BYTES=52428800  # 50 MB, then the log is moved aside once
-_log_rotate_checked=0
-log(){
-  if [[ -n "${LOG_FILE}" ]]; then
-    # Rotate if > 50MB (check once per ffmpeg invocation to avoid stat overhead)
-    if [[ "${_log_rotate_checked}" == "0" && -f "${LOG_FILE}" ]]; then
-      _log_rotate_checked=1
-      local size
-      size=$(stat -c%s "${LOG_FILE}" 2>/dev/null || echo 0)
-      if [[ "$size" -gt "${LOG_MAX_BYTES}" ]]; then
-        mv "${LOG_FILE}" "${LOG_FILE}.1" 2>/dev/null || true
-      fi
-    fi
-    printf '[ffmpeg-wrapper] %s %s\n' "$(date -u +%FT%TZ)" "$*" >> "${LOG_FILE}" 2>/dev/null || true
-  fi
+# The arguments being worked on; the mapping functions read and replace it.
+ARGS=()
+
+LOG_MAX_BYTES=$((50 * 1024 * 1024))
+_log_size_checked=0
+
+# Moves the log to "<LOG_FILE>.1" once it is past LOG_MAX_BYTES (checked once per run).
+# Many wrappers run at once, so the move happens under a lock and the size is read again
+# there: only the first one rotates, and .1 is never replaced by a near-empty log. If the
+# lock is not free within 2 s, a later run rotates.
+rotate_log_once(){
+  [[ $_log_size_checked -eq 0 ]] || return 0
+  _log_size_checked=1
+  (( $(stat -c %s -- "$LOG_FILE" 2>/dev/null || echo 0) > LOG_MAX_BYTES )) || return 0
+  ( flock -w 2 9 && (( $(stat -c %s -- "$LOG_FILE") > LOG_MAX_BYTES )) && mv -f -- "$LOG_FILE" "$LOG_FILE.1" ) \
+    2>/dev/null 9>> "$LOG_FILE.lock" || true
 }
 
-# -------- Helpers --------
-is_http_like(){ [[ "$1" == http://* || "$1" == https://* ]]; }
+# Appends "[ffmpeg-wrapper] <UTC time> <message>" to LOG_FILE. Never fails and never
+# prints: the server reads FFmpeg's stdout and stderr.
+log(){
+  {
+    rotate_log_once
+    printf '[ffmpeg-wrapper] %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$*" >> "$LOG_FILE"
+  } 2>/dev/null || true
+}
+
+# Prints the arguments as one shell-quoted line for the log, with credentials shown as ***:
+# the user part of any URL (up to the last "@", so a password may hold "@"); the path token
+# of the server's local relay (http://127.0.0.1:PORT/TOKEN, http://localhost:PORT/TOKEN);
+# Xtream paths (/live|movie|series|timeshift/USER/PASS/, and /USER/PASS/123); the listed
+# query keys; the Authorization, Cookie, X-Api-Key and X-Plex-Token header values; and the
+# value after -cookies. Names match without regard to case. If sed fails or the number of
+# arguments changes, every argument is shown as "<hidden>" rather than risk a secret.
+quote_args(){
+  local i out
+  local -a shown=()
+  [[ $# -gt 0 ]] || return 0
+  mapfile -d '' -t shown < <(printf '%s\0' "$@" | LC_ALL=C sed -z -E \
+    -e 's%([A-Za-z][A-Za-z0-9+.-]*://)[^/?#[:space:]]*@%\1***@%g' \
+    -e 's%(://(127\.0\.0\.1|localhost):[0-9]+/)[^/?#[:space:]]+%\1***%gI' \
+    -e 's%(://[^/[:space:]]+/(live|movie|series|timeshift)/)[^/[:space:]]+/[^/[:space:]]+/%\1***/***/%gI' \
+    -e 's%(://[^/[:space:]]+/)[^/?#[:space:]]+/[^/?#[:space:]]+/([0-9]+(\.[A-Za-z0-9]+)?([?#[:space:]]|$))%\1***/***/\2%g' \
+    -e 's%([?&;](username|user|password|pass|passwd|pwd|token|access_token|play_token|x-plex-token|auth|key|apikey|api_key|secret|sig|signature)=)[^&#[:space:]]*%\1***%gI' \
+    -e 's%((authorization|cookie|x-api-key|x-plex-token)[[:blank:]]*:[[:blank:]]*)[^[:cntrl:]]*%\1***%gI' 2>/dev/null)
+  if [[ ${#shown[@]} -ne $# ]]; then
+    shown=()
+    for ((i = 0; i < $#; i++)); do shown+=("<hidden>"); done
+  fi
+  for ((i = 1; i < ${#shown[@]}; i++)); do
+    if [[ "${shown[i-1]}" == -cookies ]]; then shown[i]="***"; fi
+  done
+  printf -v out '%q ' "${shown[@]}"
+  printf '%s' "${out% }"
+}
 
 # [mackid1993/snappier-server] Rewrites libfdk_aac encoder arguments for
 # FFmpeg's native "aac" encoder (see the call in main).
@@ -215,188 +264,434 @@ encoders_work(){
   return 0
 }
 
-main(){
-  START_TIME=$(date +%s%N)
-  ARGS=()
-  HAS_TS_INPUT=0
-  HAS_MKV_OUTPUT=0
-  PREV_ARG=""
+# -------- Remux of a finished recording (.ts to .mkv) --------
+# Every attempt writes ".<name>.ffmpeg-wrapper-<pid>.mkv" in the .mkv's folder (hidden and
+# unique to this run). Only when FFmpeg exits 0 AND ffprobe finds a stream, a duration
+# above 0 and the input's kinds of stream (video, audio) in it is it renamed over the .mkv
+# (atomic within one folder). On a failure or a stop only this run's temporary file is
+# deleted, so an existing .mkv survives, two runs cannot delete each other's work, and a
+# killed run leaves at most its temporary file, which the next remux of that .mkv removes.
 
-  for a in "$@"; do
-    if [[ "$PREV_ARG" == "-i" ]] && [[ "$a" == *.ts ]] && ! is_http_like "$a"; then
-      HAS_TS_INPUT=1
-    fi
-    if [[ "$a" == *.mkv ]]; then
-      HAS_MKV_OUTPUT=1
-    fi
+# Attempts B and C. -dn: Matroska cannot hold data streams (SCTE-35, ID3), and FFmpeg
+# refuses the whole copy if one is mapped. The larger queue avoids "Too many packets
+# buffered" on streams that start far apart.
+REMUX_OUTPUT_OPTS=(-dn -max_muxing_queue_size 4096)
+REMUX_TIMEOUT=1800          # seconds per FFmpeg attempt
+REMUX_PROBE_TIMEOUT=20      # seconds per ffprobe call
+REMUX_STAT_TIMEOUT=10       # seconds per file size / free space query
+REMUX_KILL_AFTER=10         # seconds a helper gets to stop after a TERM before it is killed
+REMUX_LOG_LINES=100         # lines of each attempt's FFmpeg output kept in LOG_FILE
 
-    ARGS+=("$a")
-    PREV_ARG="$a"
-  done
+# FFmpeg options that take no value (FFmpeg 8 and 9; any of them may also carry a "no"
+# prefix, such as -nostdin). Every other option is taken to have a value. A wrong guess
+# only makes is_remux say "not a remux", and the command then runs unchanged.
+FFMPEG_FLAG_OPTIONS=" L accurate_seek an auto_conversion_filters autorotate autoscale
+  benchmark benchmark_all bitexact bsfs buildconf codecs colors copy_unknown copyinkf copyts
+  debug_ts decoders demuxers devices display_hflip display_vflip dispositions dn dump encoders
+  filters find_stream_info fix_sub_duration fix_sub_duration_heartbeat force_fps formats hex
+  hide_banner hwaccels ignore_unknown layouts license muxers n pix_fmts print_graphs
+  protocols re recast_media report sample_fmts shortest sn start_at_zero stats stdin version
+  vn vstats xerror y "
 
-  # [mackid1993/snappier-server] This image's FFmpeg is built without the
-  # non-free libfdk_aac (an FFmpeg build with it may not be redistributed).
-  # When Snappier asks for libfdk_aac and this FFmpeg lacks it, use FFmpeg's
-  # native AAC encoder with
-  # the same bitrate/channel arguments, dropping fdk-only options.
-  if [[ " ${ARGS[*]} " == *" libfdk_aac "* ]]; then
-    fdk_help="$("${FFMPEG_REAL}" -hide_banner -h encoder=libfdk_aac 2>/dev/null || true)"
-    if [[ "$fdk_help" != *"Encoder libfdk_aac"* ]]; then
-      map_fdk_to_native_aac
-      log "libfdk_aac not available in this FFmpeg; using native aac encoder"
-    fi
-  fi
+REMUX_INPUT=""              # set by is_remux: first local .ts input, without "file:"
+REMUX_OUTPUT=""             # set by is_remux: the .mkv, without "file:"
+REMUX_NO_OVERWRITE=0        # set by is_remux: 1 when the server gave -n
+REMUX_RC=0                  # exit code of the last attempt
+CHILD_RC=0                  # exit code of the last helper
+CAPTURED=""                 # standard output of the last capture
+_remux_dir=""
+_remux_in_types=""          # the input's streams, "codec,kind" per line, once probed
+_remux_tmp=""               # this run's temporary output while it may exist
+_remux_priv=""              # private folder for FFmpeg's output (log only)
+_remux_child=""             # process id of the running helper
+_remux_stop=""              # name of the first stop signal received
+_remux_signals=0
 
-  map_video_encoder
+is_url(){ [[ "$1" =~ ^[A-Za-z][A-Za-z0-9+.-]*:// ]]; }
+# FFmpeg's names for standard input/output and other pipes.
+is_pipe_name(){ [[ "$1" == - || "$1" == pipe:* || "$1" == fd:* ]]; }
 
-  if [[ "$HAS_TS_INPUT" == "1" && "$HAS_MKV_OUTPUT" == "1" ]]; then
-    dest="${ARGS[-1]}"
-    base_args=("${ARGS[@]:0:${#ARGS[@]}-1}")
-
-    # Log remux start
-    REMUX_START_TIME=$(date +%s)
-    log "Starting remux operation: $(basename "${base_args[-1]}" .ts) -> $(basename "$dest")"
-
-    # Check available disk space before starting remux
-    dest_dir="$(dirname "$dest")"
-    available_space=$(df "$dest_dir" 2>/dev/null | awk 'NR==2 {print $4}')  # Available in 1K blocks
-    available_gb=$((available_space / 1024 / 1024))  # Convert to GB
-
-    if [[ -n "$available_space" && "$available_gb" -lt 5 ]]; then
-      log "ERROR: Insufficient disk space for remux: only ${available_gb}GB available, need at least 5GB"
-      log "Remux cannot proceed - destination directory: $dest_dir"
-      exit 1
-    elif [[ -n "$available_gb" ]]; then
-      log "Disk space check: ${available_gb}GB available for remux"
-    fi
-
-    copy_args=("${base_args[@]}")
-    copy_args+=(
-      -fflags +discardcorrupt
-      -err_detect ignore_err
-      -copyts
-      -avoid_negative_ts make_zero
-      -bsf:a aac_adtstoasc
-      -max_muxing_queue_size 4096
-      "$dest"
-    )
-
-    # Run with 30-minute timeout for remux operation
-    # Note: Must inline ffmpeg call instead of using run_ffmpeg() function,
-    # because timeout cannot execute shell functions (only binary executables)
-    log "Executing remux (strategy 1): timeout 1800 ${FFMPEG_REAL} ... ${copy_args[-1]}"
-    set +e
-    timeout 1800 "${FFMPEG_REAL}" "${copy_args[@]}" >> "${LOG_FILE}" 2>&1
-    strategy1_status=$?
-    set -e
-
-    if [[ $strategy1_status -eq 0 ]]; then
-      REMUX_END_TIME=$(date +%s)
-      REMUX_DURATION=$((REMUX_END_TIME - REMUX_START_TIME))
-      log "Remux strategy 1 (copy) succeeded in ${REMUX_DURATION}s"
-      exit 0
-    fi
-
-    status=$strategy1_status
-    log "Remux copy path failed (status=${status}), trying to preserve audio codec"
-
-    # Fallback 1: Try to preserve original audio codec (AC3/E-AC3) with video copy
-    preserve_args=()
-    i=0
-    while [[ $i -lt ${#base_args[@]} ]]; do
-      token="${base_args[$i]}"
-      next="${base_args[$((i+1))]:-}"
-      if [[ "$token" == "-c" && "$next" == "copy" ]]; then
-        preserve_args+=("-c:v" "copy" "-c:a" "copy")
-        i=$((i+2))
+# True when ARGS converts a local .ts file to one local .mkv file: exactly one output, the
+# last argument, ending in .mkv, a local path ("file:" allowed), matroska if -f is given for
+# it; at least one input is a local .ts; and no input or option value is a pipe, since a
+# remux runs FFmpeg with stdin and stdout redirected. Arguments are read the way FFmpeg
+# reads them: an option takes the next argument unless it is a flag, anything else is an
+# output.
+is_remux(){
+  local n=${#ARGS[@]} i a v name path outputs=0 out_idx=-1 out_format="" last_format=""
+  REMUX_INPUT=""; REMUX_OUTPUT=""; REMUX_NO_OVERWRITE=0
+  for ((i = 0; i < n; i++)); do
+    a="${ARGS[i]}"
+    if [[ "$a" == -i ]]; then
+      (( i + 1 < n )) || return 1
+      v="${ARGS[i+1]}"
+      is_pipe_name "$v" && return 1
+      path="${v#file:}"
+      if [[ -z "$REMUX_INPUT" && "${path,,}" == *.ts ]] && ! is_url "$path"; then
+        REMUX_INPUT="$path"
+      fi
+      i=$((i + 1)); last_format=""
+    elif [[ "$a" == -?* ]]; then
+      name="${a#-}"; name="${name%%:*}"
+      if [[ "$FFMPEG_FLAG_OPTIONS" == *[[:space:]]"$name"[[:space:]]* ||
+            ( "$name" == no?* && "$FFMPEG_FLAG_OPTIONS" == *[[:space:]]"${name#no}"[[:space:]]* ) ]]; then
+        [[ "$name" == n ]] && REMUX_NO_OVERWRITE=1
         continue
       fi
-      preserve_args+=("$token")
-      i=$((i+1))
-    done
-
-    preserve_args+=(
-      -fflags +discardcorrupt
-      -err_detect ignore_err
-      -copyts
-      -avoid_negative_ts make_zero
-      -max_muxing_queue_size 4096
-      "$dest"
-    )
-
-    log "Executing remux (strategy 2): timeout 1800 ${FFMPEG_REAL} ... ${preserve_args[-1]}"
-    set +e
-    timeout 1800 "${FFMPEG_REAL}" "${preserve_args[@]}" >> "${LOG_FILE}" 2>&1
-    strategy2_status=$?
-    set -e
-
-    if [[ $strategy2_status -eq 0 ]]; then
-      REMUX_END_TIME=$(date +%s)
-      REMUX_DURATION=$((REMUX_END_TIME - REMUX_START_TIME))
-      log "Remux strategy 2 (preserve audio) succeeded in ${REMUX_DURATION}s"
-      exit 0
-    fi
-
-    status=$strategy2_status
-    log "Audio codec preservation failed (status=${status}), transcoding to AAC with channel layout preservation"
-
-    # Fallback 2: Transcode audio to AAC while preserving channel layout
-    transcode_args=()
-    i=0
-    while [[ $i -lt ${#base_args[@]} ]]; do
-      token="${base_args[$i]}"
-      next="${base_args[$((i+1))]:-}"
-      if [[ "$token" == "-c" && "$next" == "copy" ]]; then
-        transcode_args+=("-c:v" "copy")
-        i=$((i+2))
-        continue
-      fi
-      transcode_args+=("$token")
-      i=$((i+1))
-    done
-
-    # Audio bitrate when the remux has to re-encode the audio (CATCHUP_AUDIO_BITRATE, name kept from the original)
-    AUDIO_BITRATE="${CATCHUP_AUDIO_BITRATE:-384k}"
-    transcode_args+=(
-      -fflags +discardcorrupt
-      -err_detect ignore_err
-      -copyts
-      -avoid_negative_ts make_zero
-      -max_muxing_queue_size 4096
-      -af "aresample=async=1:first_pts=0"
-      -c:a aac
-      -b:a "${AUDIO_BITRATE}"
-      "$dest"
-    )
-
-    log "Executing remux (strategy 3): timeout 1800 ${FFMPEG_REAL} ... ${transcode_args[-1]}"
-
-    set +e
-    timeout 1800 "${FFMPEG_REAL}" "${transcode_args[@]}" >> "${LOG_FILE}" 2>&1
-    remux_exit_code=$?
-    set -e
-    REMUX_END_TIME=$(date +%s)
-    REMUX_DURATION=$((REMUX_END_TIME - REMUX_START_TIME))
-    if [[ $remux_exit_code -eq 0 ]]; then
-      log "Remux strategy 3 (transcode audio) succeeded in ${REMUX_DURATION}s"
+      (( i + 1 < n )) || return 1
+      v="${ARGS[i+1]}"
+      is_pipe_name "$v" && return 1
+      [[ "$name" == f ]] && last_format="$v"
+      i=$((i + 1))
     else
-      log "Remux strategy 3 (transcode audio) failed with code=$remux_exit_code after ${REMUX_DURATION}s"
+      outputs=$((outputs + 1)); out_idx=$i; out_format="$last_format"; last_format=""
     fi
-    exit $remux_exit_code
-  fi
-
-  END_TIME=$(date +%s%N)
-  DURATION_MS=$(( (END_TIME - START_TIME) / 1000000 ))
-  log "Wrapper initialization took ${DURATION_MS}ms before launching ffmpeg"
-
-  # [mackid1993/snappier-server] FFmpeg replaces this wrapper (exec) and keeps its process id, so a
-  # stop signal from the server reaches FFmpeg itself and nothing is left running.
-  log "Executing: ${FFMPEG_REAL} ${ARGS[*]}"
-  exec "${FFMPEG_REAL}" "${ARGS[@]}"
+  done
+  # FFmpeg ignores options after the last output.
+  [[ $outputs -eq 1 && $out_idx -eq $((n - 1)) && -n "$REMUX_INPUT" ]] || return 1
+  path="${ARGS[n-1]#file:}"
+  [[ "${path,,}" == *.mkv ]] && ! is_url "$path" && ! is_pipe_name "$path" || return 1
+  [[ -z "$out_format" || "$out_format" == matroska ]] || return 1
+  REMUX_OUTPUT="$path"
 }
 
-if [[ "${BASH_SOURCE[0]}" != "${0}" ]]; then
-  return 0 2>/dev/null || exit 0
-fi
+# Whole MiB, for log messages.
+mib(){ printf '%s' "$(( $1 / 1048576 ))"; }
 
-main "$@"
+# Remembers the first stop signal and stops the running helper. TERM whatever the signal:
+# timeout(1) passes it on to FFmpeg (which treats it as "finish now") and kills FFmpeg if
+# it is still running REMUX_KILL_AFTER seconds later.
+remux_on_signal(){
+  _remux_signals=$((_remux_signals + 1))
+  [[ -n "$_remux_stop" ]] || _remux_stop="$1"
+  if [[ -n "$_remux_child" ]]; then kill -s TERM "$_remux_child" 2>/dev/null || true; fi
+}
+
+# Every helper (FFmpeg, ffprobe, stat) runs as "setpriv --pdeathsig TERM -- timeout -k
+# REMUX_KILL_AFTER <limit> <command>" in the background while the wrapper waits, so a stop
+# signal is acted on at once. setpriv has the kernel TERM timeout if this shell is
+# SIGKILLed, and timeout passes that on.
+
+# Waits for the running helper and sets CHILD_RC. A trapped signal makes wait return early
+# (status above 128) while the helper still runs, so it waits again until it has ended.
+remux_wait_child(){
+  local seen
+  while :; do
+    seen=$_remux_signals
+    CHILD_RC=0
+    wait "$_remux_child" || CHILD_RC=$?
+    [[ $CHILD_RC -gt 128 && $_remux_signals -ne $seen && -e /proc/$_remux_child ]] || break
+  done
+  _remux_child=""
+}
+
+# Runs a short query (stat, ffprobe) and puts its standard output in CAPTURED, read through
+# a pipe, so a full TMPDIR cannot lose the answer. Returns the query's exit code, or 1 when
+# not started because a stop came in.
+capture(){
+  local limit="$1" fd
+  shift
+  CAPTURED=""; CHILD_RC=1
+  [[ -z "$_remux_stop" ]] || return 1
+  exec {fd}< <(exec setpriv --pdeathsig TERM -- timeout -k "$REMUX_KILL_AFTER" "$limit" "$@" </dev/null 2>/dev/null)
+  _remux_child=$!
+  # A stop that came in while the helper was being started is passed on now.
+  if [[ -n "$_remux_stop" ]]; then kill -s TERM "$_remux_child" 2>/dev/null || true; fi
+  # A stop signal runs its handler during this read; the helper then ends and the pipe closes.
+  IFS= read -r -d '' -u "$fd" CAPTURED || true
+  exec {fd}<&-
+  remux_wait_child
+  return "$CHILD_RC"
+}
+
+# EXIT trap of a remux: removes this run's temporary output (never the .mkv) and private folder.
+remux_cleanup(){
+  if [[ -n "$_remux_tmp" && -e "$_remux_tmp" ]]; then
+    if rm -f -- "$_remux_tmp" 2>/dev/null; then
+      log "Removed this run's temporary file $_remux_tmp"
+    else
+      log "Could not remove this run's temporary file $_remux_tmp"
+    fi
+  fi
+  _remux_tmp=""
+  if [[ -n "$_remux_priv" ]]; then rm -rf -- "$_remux_priv" 2>/dev/null || true; fi
+  _remux_priv=""
+}
+
+# After a stop signal: exit 128 + its number (the EXIT trap removes the temporary file).
+remux_exit_if_stopped(){
+  local signum
+  [[ -n "$_remux_stop" ]] || return 0
+  signum="$(kill -l "$_remux_stop")"
+  log "Remux stopped by SIG$_remux_stop; exiting with $((128 + signum))"
+  exit $((128 + signum))
+}
+
+# Fills the caller's array "server" with the server's arguments without its output, for
+# attempt $1. A: unchanged. B and C: "-map N" (every stream of input N) becomes "-map N:u"
+# (only usable streams), or every input's usable streams when no -map was given; "-c copy"
+# is limited to video and audio, so FFmpeg picks its Matroska default for subtitles, and a
+# subtitle copy option goes. C also leaves out the audio copy, as the audio is re-encoded.
+remux_server_args(){
+  local n=$(( ${#ARGS[@]} - 1 )) i a next inputs=0 maps=0
+  server=()
+  for ((i = 0; i < n; i++)); do
+    a="${ARGS[i]}"; next="${ARGS[i+1]}"
+    [[ "$a" == -i ]] && inputs=$((inputs + 1))
+    [[ "$a" == -map ]] && maps=1
+    if [[ "$1" != A && $((i + 1)) -lt $n ]]; then
+      if [[ "$a" == -map && "$next" =~ ^[0-9]+$ ]]; then
+        server+=(-map "$next:u"); i=$((i + 1)); continue
+      fi
+      if [[ "$next" == copy ]]; then
+        case "$a" in
+          -c|-codec) server+=(-c:v copy); [[ "$1" == C ]] || server+=(-c:a copy); i=$((i + 1)); continue ;;
+          -c:a|-codec:a|-acodec) if [[ "$1" == C ]]; then i=$((i + 1)); continue; fi ;;
+          -c:s|-codec:s|-scodec) i=$((i + 1)); continue ;;
+        esac
+      fi
+    fi
+    server+=("$a")
+  done
+  if [[ "$1" != A && $maps -eq 0 ]]; then
+    for ((i = 0; i < inputs; i++)); do server+=(-map "$i:u"); done
+  fi
+}
+
+# Runs one attempt: the real FFmpeg with the given arguments (output last), then the check
+# of its output. Sets REMUX_RC to FFmpeg's exit code, or 1 when FFmpeg exited 0 but the
+# output failed the check. Returns 0 only for a good output.
+remux_attempt(){
+  local label="$1" started out=/dev/null line streams=0 duration="" missing="" t block stamp
+  shift
+  log "Attempt $label: $FFMPEG_REAL $(quote_args "$@")"
+  # FFmpeg's output goes to a private file for the log; without one it is not logged.
+  if [[ -n "$_remux_priv" ]] && : 2>/dev/null > "$_remux_priv/ffmpeg-$label.txt"; then
+    out="$_remux_priv/ffmpeg-$label.txt"
+  else
+    log "No writable temporary folder: FFmpeg's output of attempt $label is not logged"
+  fi
+  started=$SECONDS
+  CHILD_RC=1
+  if [[ -z "$_remux_stop" ]]; then
+    setpriv --pdeathsig TERM -- timeout -k "$REMUX_KILL_AFTER" "$REMUX_TIMEOUT" "$FFMPEG_REAL" "$@" </dev/null >"$out" 2>&1 &
+    _remux_child=$!
+    if [[ -n "$_remux_stop" ]]; then kill -s TERM "$_remux_child" 2>/dev/null || true; fi
+    remux_wait_child
+  fi
+  REMUX_RC=$CHILD_RC
+
+  # The last REMUX_LOG_LINES lines go to LOG_FILE framed, in one write (built in a file
+  # first). FFmpeg redraws its progress line with carriage returns, so those become line
+  # breaks; only the last 64 KiB are read, which keeps the block small enough.
+  if [[ -s "$out" && "$out" != /dev/null ]]; then
+    block="$_remux_priv/block"
+    {
+      stamp="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+      {
+        printf '[ffmpeg-wrapper] %s FFmpeg output of attempt %s (last %s lines):\n' "$stamp" "$label" "$REMUX_LOG_LINES"
+        tail -c 65536 -- "$out" | tr '\r' '\n' | sed '/^[[:space:]]*$/d' | tail -n "$REMUX_LOG_LINES"
+        printf '[ffmpeg-wrapper] %s End of attempt %s output\n' "$stamp" "$label"
+      } > "$block"
+      rotate_log_once
+      cat -- "$block" >> "$LOG_FILE"
+    } 2>/dev/null
+    rm -f -- "$block" 2>/dev/null
+  fi
+  [[ "$out" == /dev/null ]] || rm -f -- "$out"
+
+  if [[ $REMUX_RC -eq 124 ]]; then
+    log "Attempt $label hit the ${REMUX_TIMEOUT}s time limit"
+  fi
+  log "Attempt $label ended with exit code $REMUX_RC after $((SECONDS - started))s"
+  remux_exit_if_stopped
+  [[ $REMUX_RC -eq 0 ]] || return 1
+
+  # FFmpeg can exit 0 and still leave nothing usable (every packet cut away, or the video
+  # dropped). The output needs each kind of stream (video, audio) the input has.
+  if [[ ! -s "$_remux_tmp" ]]; then
+    log "Check failed: the output is missing or empty"
+  else
+    if ! capture "$REMUX_PROBE_TIMEOUT" "$FFPROBE" -v error -show_entries stream=index,codec_type:format=duration \
+         -of default=noprint_wrappers=1 "file:$_remux_tmp"; then
+      log "Check failed: ffprobe could not read the output"
+    else
+      while IFS= read -r line; do
+        case "$line" in
+          index=*) streams=$((streams + 1)) ;;
+          duration=*) duration="${line#duration=}" ;;
+        esac
+      done <<< "$CAPTURED"
+      for t in video audio; do
+        if [[ "$_remux_in_types" == *[$'\n',]"$t"$'\n'* && "$CAPTURED" != *"codec_type=$t"* ]]; then missing+=" $t"; fi
+      done
+      # A duration above 0: a plain decimal number with a non-zero digit in it.
+      if [[ $streams -ge 1 && -z "$missing" && "$duration" =~ ^[0-9]*\.?[0-9]+$ && "$duration" =~ [1-9] ]]; then
+        log "Check passed: $streams stream(s), ${duration}s"
+        remux_exit_if_stopped
+        return 0
+      fi
+      log "Check failed: ffprobe found $streams stream(s), duration '${duration:-none}'${missing:+ and no$missing} in the output"
+    fi
+  fi
+  remux_exit_if_stopped
+  REMUX_RC=1
+  return 1
+}
+
+# Renames the checked temporary file over the .mkv. With -n from the server an existing
+# .mkv is kept (mv -n; it may have appeared while the attempt ran) and this fails. Once
+# renamed, the result is final: a later stop does not remove it.
+remux_finalize(){
+  local how=-fT
+  [[ $REMUX_NO_OVERWRITE -eq 0 ]] || how=-nT
+  mv "$how" -- "$_remux_tmp" "$REMUX_OUTPUT" 2>/dev/null
+  if [[ -e "$_remux_tmp" ]]; then
+    log "Could not rename $_remux_tmp to $REMUX_OUTPUT$([[ $REMUX_NO_OVERWRITE -eq 1 ]] && echo ' (it exists and -n was given)')"
+    return 1
+  fi
+  _remux_tmp=""
+}
+
+# Returns 0 on success or when -n was given and the .mkv exists (as FFmpeg does), 1 when
+# there is not enough space or the result could not be put in place, otherwise the last
+# attempt's exit code. Called as "run_remux || rc=$?", so errexit is off in here.
+run_remux(){
+  local s f pid prefix size="" avail="" blocks bsize need rc=0 n=0
+  local rate="${REMUX_AUDIO_BITRATE:-${CATCHUP_AUDIO_BITRATE:-384k}}"
+  local -a server=() overwrite=(-y) bsf=()
+  # From here on a stop signal is remembered and acted on at the next safe point, and every
+  # exit removes this run's temporary file.
+  for s in TERM INT HUP USR1 USR2 ALRM PIPE; do
+    # shellcheck disable=SC2064 # $s is meant to be expanded now
+    trap "remux_on_signal $s" "$s"
+  done
+  trap remux_cleanup EXIT
+  log "Remux started: $REMUX_INPUT -> $REMUX_OUTPUT"
+  _remux_dir="$(dirname -- "$REMUX_OUTPUT")"
+  prefix="$_remux_dir/.$(basename -- "$REMUX_OUTPUT").ffmpeg-wrapper-"
+  _remux_priv="$(mktemp -d -t ffmpeg-wrapper.XXXXXX 2>/dev/null)"
+
+  if [[ $REMUX_NO_OVERWRITE -eq 1 ]]; then
+    overwrite=()
+    if [[ -e "$REMUX_OUTPUT" ]]; then
+      log "Remux not run: $REMUX_OUTPUT exists and -n was given"
+      return 0
+    fi
+  fi
+
+  # Leftovers of earlier runs go first, so their space counts as free in the check. A file
+  # is kept only while its run may still be going: its process exists (and is not this one)
+  # and the file changed in the last 10 minutes (a running FFmpeg writes all the time; the
+  # time covers a process id reused after a container restart).
+  for f in "$prefix"*.mkv; do
+    pid="${f#"$prefix"}"; pid="${pid%.mkv}"
+    [[ -f "$f" && "$pid" =~ ^[0-9]+$ ]] || continue
+    if [[ "$pid" != "$$" && -e /proc/$pid ]] && (( $(stat -c %Y -- "$f" 2>/dev/null || echo 0) > EPOCHSECONDS - 600 )); then
+      continue
+    fi
+    rm -f -- "$f" 2>/dev/null && log "Removed a temporary file left by an earlier run: $f"
+  done
+
+  # Free space must be at least the input's size plus 10%; if either number cannot be read
+  # the remux goes ahead. statfs (stat -f), unlike df's text, cannot be misread when a
+  # mount's source name contains spaces.
+  capture "$REMUX_STAT_TIMEOUT" stat -L -c %s -- "$REMUX_INPUT" && size="${CAPTURED//[[:space:]]/}"
+  remux_exit_if_stopped
+  capture "$REMUX_STAT_TIMEOUT" stat -f -c '%a %S' -- "$_remux_dir" || rc=$?
+  remux_exit_if_stopped
+  if [[ $rc -eq 0 ]]; then
+    read -r blocks bsize _ <<< "$CAPTURED"
+    if [[ "$blocks" =~ ^[0-9]+$ && "$bsize" =~ ^[0-9]+$ ]]; then avail=$(( blocks * bsize )); fi
+  elif [[ $rc -eq 124 || $rc -eq 137 ]]; then
+    log "The folder $_remux_dir did not answer within ${REMUX_STAT_TIMEOUT}s"
+  fi
+  if [[ ! "$size" =~ ^[0-9]+$ || ! "$avail" =~ ^[0-9]+$ ]]; then
+    log "Space check skipped: could not read the input size or the free space in $_remux_dir"
+  else
+    need=$(( size + size / 10 ))
+    if [[ $avail -lt $need ]]; then
+      log "Space check failed: $(mib "$avail") MiB free in $_remux_dir, $(mib "$need") MiB needed (input $(mib "$size") MiB plus 10%)"
+      log "Remux not run: not enough free space"
+      return 1
+    fi
+    log "Space check passed: $(mib "$avail") MiB free in $_remux_dir, $(mib "$need") MiB needed"
+  fi
+  _remux_tmp="$prefix$$.mkv"
+
+  # The input's streams ("codec,kind" per line). Each AAC audio stream (n = its place among
+  # the audio streams) gets the explicit ADTS filter in A and B: the muxer's own aborts the
+  # copy on a corrupt AAC packet, and FFmpeg refuses the filter on any other audio.
+  # MPEG-TS lists each stream twice (in its program and on its own): count each index once.
+  capture "$REMUX_PROBE_TIMEOUT" "$FFPROBE" -v error -show_entries stream=index,codec_name,codec_type -of csv=p=0 "file:$REMUX_INPUT"
+  remux_exit_if_stopped
+  _remux_in_types=$'\n'"$CAPTURED"$'\n'
+  local seen=" " x
+  while IFS=, read -r x s f; do
+    [[ "$seen" == *" $x "* ]] && continue; seen+="$x "
+    [[ "$f" == audio ]] && { [[ "$s" == aac ]] && bsf+=("-bsf:a:$n" aac_adtstoasc); n=$((n + 1)); }
+  done <<< "$CAPTURED"
+
+  # Attempt A: the server's own copy, as plain FFmpeg would run it.
+  remux_server_args A
+  if remux_attempt A "${server[@]}" "${bsf[@]}" "${overwrite[@]}" "file:$_remux_tmp"; then
+    remux_finalize || return 1
+    log "Remux finished: $REMUX_OUTPUT (streams copied)"
+    return 0
+  fi
+  rm -f -- "$_remux_tmp" 2>/dev/null
+
+  # Attempt B: video and audio copied, only usable streams, no data streams, subtitles in
+  # FFmpeg's Matroska default (DVB teletext cannot be copied into Matroska).
+  remux_server_args B
+  log "Copy failed: retrying with usable streams only"
+  if remux_attempt B "${server[@]}" "${bsf[@]}" "${REMUX_OUTPUT_OPTS[@]}" "${overwrite[@]}" "file:$_remux_tmp"; then
+    remux_finalize || return 1
+    log "Remux finished: $REMUX_OUTPUT (usable streams copied)"
+    return 0
+  fi
+  rm -f -- "$_remux_tmp" 2>/dev/null
+
+  # Attempt C: as B, but audio re-encoded to AAC and no subtitles. No audio filter: with
+  # real FFmpeg, aresample=async=1 moved the audio 35 to 70 ms late after a timestamp jump,
+  # while plain re-encoding keeps the input's timestamps.
+  remux_server_args C
+  log "Copy failed: retrying with the audio re-encoded to AAC at $rate"
+  if remux_attempt C "${server[@]}" -c:a aac -b:a "$rate" -sn \
+       "${REMUX_OUTPUT_OPTS[@]}" "${overwrite[@]}" "file:$_remux_tmp"; then
+    remux_finalize || return 1
+    log "Remux finished: $REMUX_OUTPUT (video copied, audio re-encoded)"
+    return 0
+  fi
+  log "Remux failed: all three attempts failed, last exit code $REMUX_RC"
+  return "$REMUX_RC"
+}
+
+main(){
+  local a list rc=0
+  ARGS=("$@")
+
+  for a in "${ARGS[@]}"; do
+    [[ "$a" == libfdk_aac ]] || continue
+    list="$(timeout 15 "$FFMPEG_REAL" -hide_banner -encoders </dev/null 2>/dev/null)" || list=""
+    if [[ ! "$list" =~ [[:space:]]libfdk_aac[[:space:]] ]]; then
+      map_fdk_to_native_aac
+      log "libfdk_aac is not in $FFMPEG_REAL: using the native aac encoder instead"
+    fi
+    break
+  done
+
+  map_video_encoder || log "GPU mapping returned an error; arguments left as they were"
+
+  if is_remux; then
+    run_remux || rc=$?
+    exit "$rc"
+  fi
+
+  log "Running: $FFMPEG_REAL $(quote_args "${ARGS[@]}")"
+  exec "$FFMPEG_REAL" "${ARGS[@]}"
+}
+
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
+fi
