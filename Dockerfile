@@ -82,7 +82,7 @@ LABEL org.opencontainers.image.created="${BUILD_DATE}"
 COPY --from=comskip-build /etc/apt/keyrings/jellyfin.gpg /etc/apt/keyrings/jellyfin.gpg
 RUN apt-get update && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl jq unzip minisign tini tzdata procps libstdc++6 libargtable2-0 \
+      ca-certificates curl jq unzip minisign tini tzdata procps libstdc++6 libargtable2-0 gosu \
  && echo "deb [signed-by=/etc/apt/keyrings/jellyfin.gpg] https://repo.jellyfin.org/debian trixie main" > /etc/apt/sources.list.d/jellyfin.list \
  && apt-get update && apt-get install -y --no-install-recommends jellyfin-ffmpeg8 \
  && rm -rf /var/lib/apt/lists/*
@@ -132,7 +132,9 @@ RUN mkdir -p /usr/share/doc/snappier-server \
 
 # The data folder is mounted at /root/SnappierServer; the CLI is installed into
 # /opt/SnappierServer by snappier-select.sh at start-up.
-RUN mkdir -p /root/SnappierServer /opt/SnappierServer
+# The server runs as PUID:PGID (see snappier-select.sh); its home is /root, so
+# /root must be reachable by that user.
+RUN mkdir -p /root/SnappierServer /opt/SnappierServer && chmod 755 /root
 COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY snappier-select.sh /usr/local/bin/snappier-select.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/snappier-select.sh
@@ -140,7 +142,10 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/snappier-select.sh
 # COMSKIP_PATH and COMSKIP_INI point Snappier at this image's Comskip.
 # COMSKIP_THREADS is the number of threads each Comskip run uses (0 leaves it
 # to Comskip); set it in .env to change it.
-ENV SNAPPIER_VERSION=stable \
+ENV PUID=99 \
+    PGID=100 \
+    UMASK=0000 \
+    SNAPPIER_VERSION=stable \
     COMSKIP_PATH=/usr/local/bin/comskip \
     COMSKIP_INI=/usr/local/etc/comskip.ini \
     COMSKIP_THREADS=4

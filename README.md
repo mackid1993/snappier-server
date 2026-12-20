@@ -172,6 +172,13 @@ HOST_PORT=8000
 # Leave as UTC if unsure.
 TZ=UTC
 
+# [mackid1993] The user the server runs as, and owner of everything it writes.
+# 99:100 is Unraid's nobody:users; elsewhere use your own (run `id`), for
+# example 1000:1000. UMASK 0000 lets recordings be deleted over SMB.
+PUID=99
+PGID=100
+UMASK=0000
+
 # API token. LEAVE BLANK — Snappier auto-generates one on first launch and
 # stores it in data/config.json. Find it in the Dashboard Settings or in
 # config.json after the container starts.
@@ -437,6 +444,13 @@ PUBLIC_BASE_URL=
 # Leave as UTC if unsure.
 TZ=UTC
 
+# [mackid1993] The user the server runs as, and owner of everything it writes.
+# 99:100 is Unraid's nobody:users; elsewhere use your own (run `id`), for
+# example 1000:1000. UMASK 0000 lets recordings be deleted over SMB.
+PUID=99
+PGID=100
+UMASK=0000
+
 # API token. LEAVE BLANK — Snappier auto-generates one on first launch and
 # stores it in data/config.json. Find it in the Dashboard Settings or in
 # config.json after the container starts.
@@ -614,8 +628,8 @@ scan that finds no commercials leaves the same traces as a cut-off one.
 - **Memory.** No limit is set, because a limit that is reached stops the
   container in the middle of recordings. To set one anyway, add
   `mem_limit: 8g` (or more) under `snappier-server` in the compose file.
-- **Root.** The container runs as root so the server can use `/dev/dri` for
-  the GPU and write to data folders owned by any user on the host.
+- **Not root.** The server runs as `PUID`:`PGID` (default `99`:`100`); see
+  "Every variable" under [Advanced](#advanced).
 
 ---
 
@@ -730,6 +744,8 @@ the settings a setup needs. These are also read if you add them to `.env`:
 
 | Variable | Default | What it does |
 |---|---|---|
+| `PUID`, `PGID` | `99`, `100` | The user and group the server runs as and that own everything it writes (Unraid's `nobody`:`users`). Elsewhere use your own IDs (`id`). The data folder is handed to them once on the first start after a change. The user joins the group that owns `/dev/dri` itself. |
+| `UMASK` | `0000` | Permissions of new files (`0000` lets recordings be deleted over SMB). |
 | `COMSKIP_THREADS` | `4` | Threads each commercial scan runs on. `0` leaves it to Comskip. See [Commercial detection](#commercial-detection). |
 | `COMSKIP_INI` | the image's own file | A Comskip tuning file of your own. See [Commercial detection](#commercial-detection). |
 | `SNAPPIER_GPU` | detected | `intel`, `amd`, `nvidia` or `none`, for a host where the GPU detection guesses wrong. `none` keeps everything on the CPU. See [GPU acceleration](#gpu-acceleration). |
@@ -803,9 +819,10 @@ the lines from [GPU acceleration](#gpu-acceleration).
   with Quick Sync, VA-API and NVENC and its own GPU drivers) instead of
   compiling FFmpeg, x264, x265, libvpx and opus; upstream Comskip compiled
   against Jellyfin's FFmpeg libraries, so the image has one FFmpeg.
-- **`snappier-select.sh`** (new): installs the build chosen by
-  `SNAPPIER_VERSION`, verifies it, caches it, then starts the original
-  entrypoint.
+- **`snappier-select.sh`** (new): creates the `PUID`:`PGID` user, gives it
+  the GPU's device groups and the data folder, then, as that user, installs
+  the build chosen by `SNAPPIER_VERSION`, verifies it, caches it and starts
+  the original entrypoint. The original image ran everything as root.
 - **Push notifications removed:** the notification webhook, the log monitor
   that fed it, the health watcher and the TMDB lookup for notifications are
   not in this image, with their variables and port `9080`. The log monitor

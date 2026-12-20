@@ -27,10 +27,10 @@ SNAPPIER_API_TOKEN="${SNAPPIER_API_TOKEN:-}"
 # -----------------------------
 # Configure timezone dynamically
 # -----------------------------
+# [mackid1993] /etc/localtime is set by snappier-select.sh while it is still root; TZ itself is
+# passed on to the server, which reads it directly.
 if [ -n "${TZ}" ] && [ -f "/usr/share/zoneinfo/${TZ}" ]; then
-  log "Setting timezone to ${TZ}"
-  ln -sf "/usr/share/zoneinfo/${TZ}" /etc/localtime
-  echo "${TZ}" > /etc/timezone
+  log "Time zone ${TZ}"
 else
   log "Warning: Invalid or missing TZ=${TZ}, using container default"
 fi

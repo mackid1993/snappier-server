@@ -20,6 +20,44 @@ STOCK_ENTRYPOINT="/usr/local/bin/entrypoint.sh"
 
 log() { echo "[snappier-select] $*" >&2; }
 
+# [mackid1993] The server runs as PUID:PGID (default 99:100, Unraid's nobody:users), not root. As
+# root, this part creates that user, gives it the GPU's device groups, hands it the data folder once,
+# then runs the rest of this script as that user.
+if [ "$(id -u)" = 0 ]; then
+  PUID="${PUID:-99}"; PGID="${PGID:-100}"
+  groupadd -o -g "$PGID" snappier 2>/dev/null || groupmod -o -g "$PGID" snappier 2>/dev/null || true
+  if getent passwd snappier >/dev/null; then
+    usermod -o -u "$PUID" -g "$PGID" snappier >/dev/null 2>&1 || true
+  else
+    useradd -o -u "$PUID" -g "$PGID" -d /root -M -s /bin/bash snappier >/dev/null 2>&1
+  fi
+  # Intel and AMD: join whichever group owns the render nodes (video, render, or a host GID).
+  for node in /dev/dri/renderD* /dev/dri/card*; do
+    [ -e "$node" ] || continue
+    gid="$(stat -c %g "$node")"; [ "$gid" = 0 ] && continue
+    grp="$(getent group "$gid" | cut -d: -f1)"
+    [ -n "$grp" ] || { grp="gpu$gid"; groupadd -o -g "$gid" "$grp" 2>/dev/null || true; }
+    usermod -aG "$grp" snappier 2>/dev/null || true
+  done
+  # NVIDIA: the toolkit's device nodes are usually open to all; join video in case they are not.
+  [ -e /dev/nvidia0 ] && usermod -aG video snappier 2>/dev/null || true
+  # Time zone, which only root can set.
+  TZ="${TZ:-UTC}"
+  if [ -f "/usr/share/zoneinfo/$TZ" ]; then ln -sf "/usr/share/zoneinfo/$TZ" /etc/localtime; echo "$TZ" > /etc/timezone; fi
+  # The data folder: an install that ran as root (or as another user) is handed over once.
+  DATA=/root/SnappierServer
+  mkdir -p "$DATA"
+  if [ "$(stat -c %u:%g "$DATA")" != "$PUID:$PGID" ]; then
+    log "giving $DATA to $PUID:$PGID (once, after a change of PUID/PGID or an update from a root image)"
+    chown -R "$PUID:$PGID" "$DATA"
+  fi
+  mkdir -p "$DEST" && chown -R "$PUID:$PGID" "$DEST"
+  log "running as snappier ($PUID:$PGID, groups: $(id -Gn snappier | tr ' ' ','))"
+  exec gosu snappier "$0" "$@"
+fi
+# Default 0000 so recordings can be deleted over SMB (same as the Channels DVR image).
+umask "${UMASK:-0000}"
+
 case "$(uname -m)" in
   aarch64|arm64) ARCH="linux-arm64" ;;
   x86_64|amd64)  ARCH="linux-x64" ;;
