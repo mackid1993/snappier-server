@@ -74,7 +74,7 @@ ARG VERSION
 ARG REVISION=unknown
 
 LABEL org.opencontainers.image.title="Snappier Server (unofficial community image)"
-LABEL org.opencontainers.image.description="Unofficial, community-maintained image of Snappier Server; not affiliated with or supported by Snappier. The server build is chosen at runtime with SNAPPIER_VERSION"
+LABEL org.opencontainers.image.description="Unofficial, community-maintained image of Snappier Server; not affiliated with or supported by Snappy Code. The server build is chosen at runtime with SNAPPIER_VERSION"
 LABEL org.opencontainers.image.source="https://github.com/mackid1993/snappier-server"
 LABEL org.opencontainers.image.version="${VERSION}"
 LABEL org.opencontainers.image.created="${BUILD_DATE}"
@@ -88,7 +88,7 @@ RUN apt-get update && apt-get upgrade -y \
  && rm -rf /var/lib/apt/lists/*
 # NVIDIA: the NVIDIA Container Toolkit injects the driver when the container
 # runs with runtime: nvidia. Intel and AMD drivers come with Jellyfin's FFmpeg.
-ENV NVIDIA_VISIBLE_DEVICES=all \
+ENV NVIDIA_VISIBLE_DEVICES=void \
     NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
 
 # FFmpeg: Jellyfin's, behind this image's wrapper.
@@ -111,14 +111,7 @@ RUN chmod +x /usr/local/bin/comskip \
 COPY scripts/comskip_resume.sh /opt/scripts/comskip_resume.sh
 RUN chmod +x /opt/scripts/comskip_resume.sh
 
-# Build-time tests: the build fails if a wrapper or the helper misbehaves.
-COPY tests/ /tmp/tests/
-RUN bash /tmp/tests/comskip-wrapper.test.sh /usr/local/bin/comskip \
- && bash /tmp/tests/gpu-split.test.sh /usr/local/bin/ffmpeg /usr/local/bin/comskip \
- && bash /tmp/tests/comskip-resume.test.sh /opt/scripts/comskip_resume.sh \
- && rm -rf /tmp/tests
-
-# Source record: every component compiled into this image (see NOTICE).
+# Source record: every component built into this image, with its source and version.
 COPY --from=comskip-build /usr/local/share/snappier-server/SOURCES /tmp/SOURCES
 RUN mkdir -p /usr/share/doc/snappier-server \
  && { \
@@ -128,6 +121,7 @@ RUN mkdir -p /usr/share/doc/snappier-server \
       echo; \
       cat /tmp/SOURCES; \
     } > /usr/share/doc/snappier-server/SOURCES \
+ && echo "${VERSION:-local build}" > /usr/share/doc/snappier-server/IMAGE_VERSION \
  && rm -f /tmp/SOURCES && cat /usr/share/doc/snappier-server/SOURCES
 
 # The data folder is mounted at /root/SnappierServer; the CLI is installed into
@@ -139,11 +133,20 @@ COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY snappier-select.sh /usr/local/bin/snappier-select.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/snappier-select.sh
 
+# Build-time tests: the build fails if a wrapper, the helper or the entrypoint misbehaves.
+COPY tests/ /tmp/tests/
+RUN bash /tmp/tests/comskip-wrapper.test.sh /usr/local/bin/comskip \
+ && bash /tmp/tests/gpu-split.test.sh /usr/local/bin/ffmpeg /usr/local/bin/comskip \
+ && bash /tmp/tests/comskip-resume.test.sh /opt/scripts/comskip_resume.sh \
+ && bash /tmp/tests/remux.test.sh /usr/local/bin/ffmpeg \
+ && bash /tmp/tests/entrypoint.test.sh /usr/local/bin/entrypoint.sh \
+ && rm -rf /tmp/tests
+
 # COMSKIP_PATH and COMSKIP_INI point Snappier at this image's Comskip.
 # COMSKIP_THREADS is the number of threads each Comskip run uses (0 leaves it
 # to Comskip); set it in .env to change it.
-ENV PUID=99 \
-    PGID=100 \
+ENV PUID=1000 \
+    PGID=1000 \
     UMASK=0000 \
     SNAPPIER_VERSION=stable \
     COMSKIP_PATH=/usr/local/bin/comskip \
