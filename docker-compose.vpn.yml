@@ -1,84 +1,81 @@
-########################################
-# Snappier Server, through a VPN (gluetun)
+# Snappier Server in Docker, with all of its traffic going through a VPN (gluetun).
+# gluetun is the VPN container and its firewall: https://github.com/qdm12/gluetun. Its setup guide: https://github.com/qdm12/gluetun-wiki
 #
-# A complete setup on its own (not an overlay): save this file and its .env
-# in one folder, then run:
-#   docker compose -f docker-compose.vpn.yml up -d
-#
-# All of Snappier's traffic (provider logins, guides, streams, recordings)
-# goes through gluetun. If the tunnel drops, gluetun blocks traffic rather
-# than leaking it. gluetun supports 40+ VPN providers; set yours in .env
-# (VPN_SERVICE_PROVIDER, VPN_TYPE and its auth variables). Every variable in
-# .env is passed to gluetun, so any gluetun setting works without editing
-# this file. Provider reference: https://github.com/qdm12/gluetun-wiki
-########################################
+# This is a complete setup of its own, not an add-on to docker-compose.yml. You do not need to edit it:
+#   1. Save this file and example.vpn.env in one folder, and rename example.vpn.env to .env (with the dot).
+#   2. Fill in .env: HOST_IP, PUBLIC_BASE_URL, your VPN provider and its login, then anything else you want.
+#   3. Start it from that folder:  docker compose -f docker-compose.vpn.yml up -d
+# Provider logins, guide downloads, streams and recordings all leave through the tunnel. If the tunnel drops,
+# gluetun blocks the traffic instead of letting it out over your normal connection.
 
 services:
-  gluetun:
-    image: qmcgaw/gluetun:v3
+  gluetun: # The compose file stays as is; your values go in .env (or the Environment variables section of Portainer).
+    image: qmcgaw/gluetun:v3 # Follows gluetun's v3 releases, so its fixes arrive with a pull
     container_name: snappier-gluetun
-    init: true
-    restart: unless-stopped
+    init: true # A tiny init process inside the container that passes on stop signals and cleans up child processes
+    restart: unless-stopped # Comes back by itself after a crash or a reboot, unless you stopped it on purpose
     cap_add:
-      - NET_ADMIN
+      - NET_ADMIN # gluetun needs this to build the tunnel and its firewall
     devices:
-      - /dev/net/tun:/dev/net/tun
-    # Snappier's ports are published here because snappier-server shares
-    # gluetun's network.
+      - /dev/net/tun:/dev/net/tun # The host's tunnel device, which the VPN connection runs on
+
+    # ── Network ─────────────────────────────────────────────────────────────
     ports:
-      # [mackid1993] On your network, so the Snappier IPTV app can reach it
-      - "${HOST_PORT:-8000}:8000"
+      - "${HOST_IP:-127.0.0.1}:${HOST_PORT:-8000}:8000" # Snappier's port. It sits here because snappier-server shares gluetun's network. Left alone HOST_IP is 127.0.0.1, so ONLY this machine can connect and the Snappier IPTV app cannot. Set it to this machine's LAN IP in .env
+
+    # ── Settings ────────────────────────────────────────────────────────────
     env_file:
-      - .env
+      - .env # Every line of .env reaches gluetun, so any gluetun setting from its wiki works without touching this file
     environment:
-      # Let connections to Snappier's port through gluetun's firewall
-      FIREWALL_INPUT_PORTS: "${FIREWALL_INPUT_PORTS:-8000}"
+      FIREWALL_INPUT_PORTS: "${FIREWALL_INPUT_PORTS:-8000}" # Ports gluetun's firewall lets in from your network. Must include 8000, Snappier's port inside. Left alone it is 8000
+
+    # ── Storage ─────────────────────────────────────────────────────────────
     volumes:
-      - ${GLUETUN_DIR:-./gluetun}:/gluetun
-    # [mackid1993] gluetun's own health check decides when the tunnel is up; a
-    # ping to a public address failed on VPNs that drop ICMP and kept Snappier
-    # from starting.
+      - ${GLUETUN_DIR:-./gluetun}:/gluetun # gluetun's own files (server lists and the like). Left alone it is a gluetun folder next to this file
+
+    # Health: gluetun's built-in check reports when the tunnel works, and snappier-server below waits for it.
+    # No override on purpose: a ping-based check fails on VPNs that drop ping and would keep Snappier from starting.
 
   snappier-server:
-    image: ghcr.io/mackid1993/snappier-server:${SNAPPIER_IMAGE_TAG:-latest}
+    image: ghcr.io/mackid1993/snappier-server:${SNAPPIER_IMAGE_TAG:-latest} # latest follows every new build. Set SNAPPIER_IMAGE_TAG to a dated tag (YYYY.MM.DD-N) to stay on one build
     container_name: snappier-server
-    restart: unless-stopped
+    restart: unless-stopped # Comes back by itself after a crash or a reboot, unless you stopped it on purpose
 
-    # [mackid1993] GPU acceleration (see "GPU acceleration" in the README).
-    runtime: ${DOCKER_RUNTIME:-runc} # NVIDIA only. Set DOCKER_RUNTIME=nvidia. Requires the NVIDIA driver and NVIDIA Container Toolkit on the host
+    # ── Graphics card (optional) ────────────────────────────────────────────
+    runtime: ${DOCKER_RUNTIME:-runc} # NVIDIA only: set DOCKER_RUNTIME=nvidia. Needs the NVIDIA driver and the NVIDIA Container Toolkit on the host. Left alone it is Docker's normal runtime, runc
     devices:
-      - ${GPU_DEVICE:-/dev/null} # Intel or AMD only. Set GPU_DEVICE=/dev/dri. The default /dev/null always exists and does nothing
+      - ${GPU_DEVICE:-/dev/null} # Intel or AMD only: set GPU_DEVICE=/dev/dri. Left alone it hands over /dev/null, which every system has and which does nothing
 
-    # Route all traffic through gluetun
-    network_mode: service:gluetun
+    # ── Network (through gluetun) ───────────────────────────────────────────
+    network_mode: service:gluetun # All of Snappier's traffic goes through gluetun. No ports here; they are on the gluetun service above
     depends_on:
       gluetun:
-        condition: service_healthy
+        condition: service_healthy # Snappier starts only once gluetun reports the tunnel as working
     labels:
-      - com.centurylinklabs.watchtower.depends-on=snappier-gluetun
+      - com.centurylinklabs.watchtower.depends-on=snappier-gluetun # Tells Watchtower to restart Snappier whenever it updates gluetun, so the shared network is rebuilt
 
+    # ── Memory (optional) ───────────────────────────────────────────────────
+    mem_limit: ${MEM_LIMIT:-0} # Set MEM_LIMIT (for example 8g) to cap the container's memory. 0 or empty means no limit. Hitting the cap stops the container, recordings included
+
+    # ── Settings ────────────────────────────────────────────────────────────
     env_file:
-      - .env
-
+      - .env # Every line of .env reaches the container, so any setting described there works without touching this file
     environment:
-      # [mackid1993] Snappier Server build, installed at container start:
-      #   stable (default), beta, or an exact release such as 2.0.8-2 (2.0.7 or newer)
-      SNAPPIER_VERSION: "${SNAPPIER_VERSION:-stable}"
-      TZ: "${TZ:-UTC}"
-      # [mackid1993] Snappier's own settings (TV guide, remux, commercial
-      # detection, download limits) are set in its dashboard and kept in
-      # config.json. They are not passed in here.
+      SNAPPIER_VERSION: "${SNAPPIER_VERSION:-stable}" # Which Snappier Server is downloaded and run at each start: stable (the default), beta, or an exact release such as 2.0.8-2 (2.0.7 or newer)
+      TZ: "${TZ:-UTC}" # Your time zone, for example America/New_York. Recording times follow it. Left alone it is UTC
+      PUID: "${PUID:-1000}" # The user Snappier Server runs as and that owns its files. Left alone it is 1000, the first user on most Linux systems. Unraid is 99
+      PGID: "${PGID:-1000}" # The group that goes with PUID. Left alone it is 1000. Unraid is 100
+      # ── NVIDIA GPU ──────────────────────────────────────────────────────────
+      # Only with DOCKER_RUNTIME=nvidia and the NVIDIA Container Toolkit on the host.
+      NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-void}" # Which NVIDIA GPU the container gets: all, or one GPU's UUID from nvidia-smi -L. Left alone it is void (no GPU)
+      NVIDIA_DRIVER_CAPABILITIES: "${NVIDIA_DRIVER_CAPABILITIES:-compute,video,utility}" # Driver parts passed in. video is what NVENC and NVDEC need. Left alone it is compute,video,utility
+      # Snappier's own settings (guide, recordings, commercial detection and so on) are made in its dashboard and saved in config.json, not here.
 
+    # ── Storage ─────────────────────────────────────────────────────────────
     volumes:
-      # [mackid1993] The whole data folder (config.json, PVR, epg, logs,
-      # Recordings, Movies, TVSeries, the Xtream catalog and the downloaded
-      # Snappier builds in .snappier-cli). Defaults to ./data beside this
-      # file; override DATA_DIR in .env. Mounting config.json on its own, as
-      # the original does, makes Docker create a directory on a fresh install
-      # and the server restart-loops.
-      - ${DATA_DIR:-./data}:/root/SnappierServer
-      - ${DATA_DIR:-./data}/certs:/opt/SnappierServer/certs:ro
+      - ${DATA_DIR:-./data}:/root/SnappierServer # Everything Snappier keeps: config.json, guide, logs, Recordings, Movies, TVSeries and the downloaded server builds. Left alone it is a data folder next to this file. Created on first start
+      - ${DATA_DIR:-./data}/certs:/opt/SnappierServer/certs:ro # A certs folder inside DATA_DIR, read-only to the container. An empty folder is fine
 
 networks:
   default:
-    enable_ipv6: false
+    enable_ipv6: false # IPv4 only on this stack's network. Leave as is

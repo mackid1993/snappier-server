@@ -1,49 +1,48 @@
-########################################
-# Snappier Server, without a VPN
+# Snappier Server in Docker, without a VPN.
 #
-# Save this file and .env in one folder, then run: docker compose up -d
-# For the VPN setup use docker-compose.vpn.yml with its own .env instead.
-#
-# Pulls the pre-built multi-arch image from GHCR.
-########################################
+# You do not need to edit this file. Every setting lives in .env next to it:
+#   1. Save this file and example.env in one folder, and rename example.env to .env (with the dot).
+#   2. Set HOST_IP in .env (the one setting everyone must set), then anything else you want to change.
+#   3. Start it from that folder:  docker compose up -d
+# Want Snappier's traffic to go through a VPN? Use docker-compose.vpn.yml with example.vpn.env instead.
 
 services:
-  snappier-server:
-    image: ghcr.io/mackid1993/snappier-server:${SNAPPIER_IMAGE_TAG:-latest}
+  snappier-server: # The compose file stays as is; your values go in .env (or the Environment variables section of Portainer).
+    image: ghcr.io/mackid1993/snappier-server:${SNAPPIER_IMAGE_TAG:-latest} # latest follows every new build. Set SNAPPIER_IMAGE_TAG to a dated tag (YYYY.MM.DD-N) to stay on one build
     container_name: snappier-server
-    restart: unless-stopped
+    restart: unless-stopped # Comes back by itself after a crash or a reboot, unless you stopped it on purpose
 
-    # [mackid1993] GPU acceleration (see "GPU acceleration" in the README).
-    runtime: ${DOCKER_RUNTIME:-runc} # NVIDIA only. Set DOCKER_RUNTIME=nvidia. Requires the NVIDIA driver and NVIDIA Container Toolkit on the host
+    # ── Graphics card (optional) ────────────────────────────────────────────
+    runtime: ${DOCKER_RUNTIME:-runc} # NVIDIA only: set DOCKER_RUNTIME=nvidia. Needs the NVIDIA driver and the NVIDIA Container Toolkit on the host. Left alone it is Docker's normal runtime, runc
     devices:
-      - ${GPU_DEVICE:-/dev/null} # Intel or AMD only. Set GPU_DEVICE=/dev/dri. The default /dev/null always exists and does nothing
+      - ${GPU_DEVICE:-/dev/null} # Intel or AMD only: set GPU_DEVICE=/dev/dri. Left alone it hands over /dev/null, which every system has and which does nothing
 
+    # ── Network ─────────────────────────────────────────────────────────────
     ports:
-      # [mackid1993] On your network, so the Snappier IPTV app can reach it
-      - "${HOST_PORT:-8000}:8000"
+      - "${HOST_IP:-127.0.0.1}:${HOST_PORT:-8000}:8000" # HOST_IP is the address this machine opens the port on. Left alone it is 127.0.0.1, so ONLY this machine can connect and the Snappier IPTV app cannot. Set it to this machine's LAN IP in .env. Snappier always listens on 8000 inside
 
+    # ── Memory (optional) ───────────────────────────────────────────────────
+    mem_limit: ${MEM_LIMIT:-0} # Set MEM_LIMIT (for example 8g) to cap the container's memory. 0 or empty means no limit. Hitting the cap stops the container, recordings included
+
+    # ── Settings ────────────────────────────────────────────────────────────
     env_file:
-      - .env
-
+      - .env # Every line of .env reaches the container, so any setting described there works without touching this file
     environment:
-      # [mackid1993] Snappier Server build, installed at container start:
-      #   stable (default), beta, or an exact release such as 2.0.8-2 (2.0.7 or newer)
-      SNAPPIER_VERSION: "${SNAPPIER_VERSION:-stable}"
-      TZ: "${TZ:-UTC}"
-      # [mackid1993] Snappier's own settings (TV guide, remux, commercial
-      # detection, download limits) are set in its dashboard and kept in
-      # config.json. They are not passed in here.
+      SNAPPIER_VERSION: "${SNAPPIER_VERSION:-stable}" # Which Snappier Server is downloaded and run at each start: stable (the default), beta, or an exact release such as 2.0.8-2 (2.0.7 or newer)
+      TZ: "${TZ:-UTC}" # Your time zone, for example America/New_York. Recording times follow it. Left alone it is UTC
+      PUID: "${PUID:-1000}" # The user Snappier Server runs as and that owns its files. Left alone it is 1000, the first user on most Linux systems. Unraid is 99
+      PGID: "${PGID:-1000}" # The group that goes with PUID. Left alone it is 1000. Unraid is 100
+      # ── NVIDIA GPU ──────────────────────────────────────────────────────────
+      # Only with DOCKER_RUNTIME=nvidia and the NVIDIA Container Toolkit on the host.
+      NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-void}" # Which NVIDIA GPU the container gets: all, or one GPU's UUID from nvidia-smi -L. Left alone it is void (no GPU)
+      NVIDIA_DRIVER_CAPABILITIES: "${NVIDIA_DRIVER_CAPABILITIES:-compute,video,utility}" # Driver parts passed in. video is what NVENC and NVDEC need. Left alone it is compute,video,utility
+      # Snappier's own settings (guide, recordings, commercial detection and so on) are made in its dashboard and saved in config.json, not here.
 
+    # ── Storage ─────────────────────────────────────────────────────────────
     volumes:
-      # [mackid1993] The whole data folder (config.json, PVR, epg, logs,
-      # Recordings, Movies, TVSeries, the Xtream catalog and the downloaded
-      # Snappier builds in .snappier-cli). Defaults to ./data beside this
-      # file; override DATA_DIR in .env. Mounting config.json on its own, as
-      # the original does, makes Docker create a directory on a fresh install
-      # and the server restart-loops.
-      - ${DATA_DIR:-./data}:/root/SnappierServer
-      - ${DATA_DIR:-./data}/certs:/opt/SnappierServer/certs:ro
+      - ${DATA_DIR:-./data}:/root/SnappierServer # Everything Snappier keeps: config.json, guide, logs, Recordings, Movies, TVSeries and the downloaded server builds. Left alone it is a data folder next to this file. Created on first start
+      - ${DATA_DIR:-./data}/certs:/opt/SnappierServer/certs:ro # A certs folder inside DATA_DIR, read-only to the container. An empty folder is fine
 
 networks:
   default:
-    enable_ipv6: false
+    enable_ipv6: false # IPv4 only on this stack's network. Leave as is
