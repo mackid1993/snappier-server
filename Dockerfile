@@ -82,7 +82,7 @@ LABEL org.opencontainers.image.created="${BUILD_DATE}"
 COPY --from=comskip-build /etc/apt/keyrings/jellyfin.gpg /etc/apt/keyrings/jellyfin.gpg
 RUN apt-get update && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl jq unzip minisign tini tzdata procps libstdc++6 libargtable2-0 gosu \
+      ca-certificates curl jq unzip minisign tini tzdata procps libstdc++6 libargtable2-0 gosu python3 \
  && echo "deb [signed-by=/etc/apt/keyrings/jellyfin.gpg] https://repo.jellyfin.org/debian trixie main" > /etc/apt/sources.list.d/jellyfin.list \
  && apt-get update && apt-get install -y --no-install-recommends jellyfin-ffmpeg8 \
  && rm -rf /var/lib/apt/lists/*
@@ -110,6 +110,11 @@ RUN chmod +x /usr/local/bin/comskip \
 # Helper: re-runs Comskip on recordings a stop cut short.
 COPY scripts/comskip_resume.sh /opt/scripts/comskip_resume.sh
 RUN chmod +x /opt/scripts/comskip_resume.sh
+
+# EXPERIMENTAL, OFF unless STITCH_RECORDINGS=true: joins a recording that was split into several files.
+# Not part of Snappier Server; see the README. python3 is installed for this one helper only.
+COPY scripts/stitch.py /opt/scripts/stitch.py
+RUN chmod +x /opt/scripts/stitch.py
 
 # Source record: every component built into this image, with its source and version.
 COPY --from=comskip-build /usr/local/share/snappier-server/SOURCES /tmp/SOURCES
@@ -139,6 +144,7 @@ RUN bash /tmp/tests/comskip-wrapper.test.sh /usr/local/bin/comskip \
  && bash /tmp/tests/gpu-split.test.sh /usr/local/bin/ffmpeg /usr/local/bin/comskip \
  && bash /tmp/tests/comskip-resume.test.sh /opt/scripts/comskip_resume.sh \
  && bash /tmp/tests/remux.test.sh /usr/local/bin/ffmpeg \
+ && bash /tmp/tests/stitch.test.sh /opt/scripts/stitch.py \
  && bash /tmp/tests/entrypoint.test.sh /usr/local/bin/entrypoint.sh \
  && rm -rf /tmp/tests
 
