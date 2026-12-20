@@ -73,8 +73,8 @@ ARG BUILD_DATE
 ARG VERSION
 ARG REVISION=unknown
 
-LABEL org.opencontainers.image.title="Snappier Server"
-LABEL org.opencontainers.image.description="Snappier Server; the server build is chosen at runtime with SNAPPIER_VERSION"
+LABEL org.opencontainers.image.title="Snappier Server (unofficial community image)"
+LABEL org.opencontainers.image.description="Unofficial, community-maintained image of Snappier Server; not affiliated with or supported by Snappier. The server build is chosen at runtime with SNAPPIER_VERSION"
 LABEL org.opencontainers.image.source="https://github.com/mackid1993/snappier-server"
 LABEL org.opencontainers.image.version="${VERSION}"
 LABEL org.opencontainers.image.created="${BUILD_DATE}"

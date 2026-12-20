@@ -1,6 +1,7 @@
-# Snappier Server for Docker
+# Snappier Server for Docker (unofficial community image)
 
-**Snappier is not affiliated with this package and will *not* provide support.**
+**This is an unofficial, community-maintained image. Snappier is not affiliated
+with this package and will *not* provide support for it.**
 
 [Snappier Server](https://snappierserver.app) is the companion server for the
 **Snappier IPTV** app on Apple TV, iPhone and iPad. It records, gathers your
@@ -30,10 +31,9 @@ This image runs Snappier Server in Docker on Intel/AMD (`amd64`) and ARM
   catalog, metadata database, settings). Mounting `config.json` on its own
   makes Docker create a directory on a fresh install, and the server
   restart-loops.
-- **Recordings ride out an outage.** When a channel drops in the middle of
-  a recording (a router restart, a provider hiccup), the recording waits and
-  carries on in the same file when the channel is back, until the show ends.
-  See [Recordings and outages](#recordings-and-outages).
+- **The server's own recording behavior.** FFmpeg gets exactly the network
+  and reconnect options Snappier Server passes; the image adds none, so a
+  recording behaves as Snappier designed it.
 - **Commercial scans are finished after a restart.** A Comskip scan that a
   container stop cut short is run again at the next start.
 - **Comskip on a set number of threads.** Each commercial scan runs on
@@ -313,7 +313,7 @@ above; it is not added on top of it.
 
 services:
   gluetun:
-    image: qmcgaw/gluetun:latest
+    image: qmcgaw/gluetun:v3
     container_name: snappier-gluetun
     init: true
     restart: unless-stopped
@@ -604,61 +604,18 @@ scan that finds no commercials leaves the same traces as a cut-off one.
 
 ---
 
-## Recordings and outages
+## On a VPS or other public server
 
-Snappier Server records a live channel with FFmpeg and tells it to give up
-after a few seconds without the channel. A recording that lost its channel
-for a minute used to end there, and the rest of the show was not recorded.
-
-In this image a recording of a live channel keeps going:
-
-- A drop of up to about 50 seconds is ridden out inside the same FFmpeg run.
-- For anything longer, FFmpeg is started again and what it records is added
-  to the end of the same file. It tries after 1, 2, 4, 8 and 16 seconds and
-  then every 30 seconds, until Snappier ends the recording: at the show's
-  end, or after its padding if you have set any.
-
-The recording is one file with a jump where the outage was: nothing can be
-recorded while the channel is away. It converts to `.mkv` as usual.
-
-This covers the channel going away while the container keeps running. A
-restart of the container itself in the middle of a recording is handled by
-Snappier Server, which takes the recording up again when it is back.
-
-Three settings tune it. None is in `.env` to begin with; to change one, add
-its line to `.env`. Most people should leave them alone.
-
-**`LIVE_RESTART_WAIT_MAX`** (default `30`): how often, in seconds, to check
-for the channel once it has been gone a while. It is a pace, not a time
-limit. The recording never gives up by itself; it ends when the show ends.
-
-- With `30`, a recording is back at most 30 seconds after its channel
-  returns, and an hour-long outage costs about 120 small requests.
-- Lower it (for example `10`) to be back sooner, at the price of more
-  requests to your provider during an outage.
-- Raise it (for example `60`) if your provider limits how often you may ask.
-
-**`LIVE_RECONNECT_DELAY_MAX`** (default `30`): how long FFmpeg itself keeps
-trying before it is started again. `30` means about 50 seconds. A drop
-shorter than that is ridden out with no join in the recording at all.
-
-- Leave it at `30` unless you have a reason.
-- Set it to `0` to switch the whole feature off. Recordings then end when
-  their channel drops, as Snappier records by default.
-
-**`LIVE_READ_TIMEOUT`** (default `30`): how many seconds a recording waits
-for video before it hangs up and connects again. Snappier's own value is 10.
-Some channels arrive in bursts, one piece every few seconds, and at 10 a
-single late piece made the recorder reconnect, which leaves a join in the
-recording (a few seconds repeated or missing, and a broken picture for a
-moment). At `30` a late piece is simply recorded late.
-
-- Leave it at `30` unless recordings of one channel show such joins; then
-  try `45` or `60`.
-- The price of a higher number is that a channel that is really gone is
-  noticed that many seconds later.
-
-Catch-up, film and series downloads are not changed.
+- **The port is open on every address.** Docker publishes `HOST_PORT` on all
+  of the host's addresses and adds its own firewall rules, which bypass
+  `ufw`. On a server with a public IP, bind it to one address in the compose
+  file, for example `"127.0.0.1:${HOST_PORT:-8000}:8000"` behind a reverse
+  proxy, or `"<tailscale-ip>:${HOST_PORT:-8000}:8000"`.
+- **Memory.** No limit is set, because a limit that is reached stops the
+  container in the middle of recordings. To set one anyway, add
+  `mem_limit: 8g` (or more) under `snappier-server` in the compose file.
+- **Root.** The container runs as root so the server can use `/dev/dri` for
+  the GPU and write to data folders owned by any user on the host.
 
 ---
 
@@ -777,7 +734,6 @@ the settings a setup needs. These are also read if you add them to `.env`:
 | `COMSKIP_INI` | the image's own file | A Comskip tuning file of your own. See [Commercial detection](#commercial-detection). |
 | `SNAPPIER_GPU` | detected | `intel`, `amd`, `nvidia` or `none`, for a host where the GPU detection guesses wrong. `none` keeps everything on the CPU. See [GPU acceleration](#gpu-acceleration). |
 | `SNAPPIER_GPU_NODE` | first render node | The `/dev/dri/renderD*` node to use when the host passes in more than one. |
-| `LIVE_RESTART_WAIT_MAX`, `LIVE_RECONNECT_DELAY_MAX`, `LIVE_READ_TIMEOUT` | `30` each | See [Recordings and outages](#recordings-and-outages). |
 | `CATCHUP_AUDIO_BITRATE` | `384k` | Audio bitrate when converting a recording to `.mkv` has to re-encode its audio (the name is kept from the original image). |
 
 Snappier Server itself also reads these (only when it starts, so recreate the
@@ -876,9 +832,10 @@ the lines from [GPU acceleration](#gpu-acceleration).
   overwrote what the dashboard had saved.
 - **`ffmpeg-wrapper.sh`:** uses FFmpeg's built-in AAC encoder where
   `libfdk_aac` is requested, at the same bitrate and channel count.
-- **`ffmpeg-wrapper.sh`:** a recording of a live channel keeps going when its
-  channel drops, until the show ends
-  ([Recordings and outages](#recordings-and-outages)).
+- **`ffmpeg-wrapper.sh`:** the original's extra network options (retrying on
+  HTTP 4xx and 5xx, longer timeouts) are removed, along with this image's
+  former live-recording restart loop; the server's own options are passed as
+  they are.
 - **`ffmpeg-wrapper.sh`:** the rewrite of the server's FFmpeg arguments for
   live playback in the dashboard (`HLS_OPTIMIZE_ENABLED`) is removed; the
   server's own arguments are used as they are.
