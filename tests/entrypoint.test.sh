@@ -216,14 +216,13 @@ ep_lines_ok "address block"
 
 # 9. The experimental recording stitcher: off by default, and when on it is announced, started in the
 # background with the data folder, and never holds up the start.
-cat > "$W/stitch.py" <<'EOF'
-#!/usr/bin/env python3
-import os, sys, time
-open(os.environ["FAKE_DIR"] + "/stitch.args", "w").write(" ".join(sys.argv[1:]))
-print("fake stitch output")
-time.sleep(1)
+cat > "$W/stitch.sh" <<'EOF'
+#!/bin/bash
+echo "$*" > "${FAKE_DIR:?}/stitch.args"
+echo "fake stitch output"
+sleep 1
 EOF
-export ENTRYPOINT_TEST_STITCH="$W/stitch.py"
+export ENTRYPOINT_TEST_STITCH="$W/stitch.sh"
 rm -f "$W/stitch.args"; echo '{}' > "$CFG"
 run_ep
 sleep 0.5

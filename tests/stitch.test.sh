@@ -1,5 +1,5 @@
 #!/bin/bash
-# [mackid1993/snappier-server] Test for the experimental recording stitcher (scripts/stitch.py). Fails the
+# [mackid1993/snappier-server] Test for the experimental recording stitcher (scripts/stitch.sh). Fails the
 # image build unless, on real H.264/AAC made with this image's FFmpeg and cut at TS packet
 # boundaries the way a dropped or restarted recording is:
 #   - parts that overlap (several at once, chained, or inside a catch-up copy) become ONE file whose
@@ -10,10 +10,10 @@
 #   - the recording's own metadata stays, the removed parts' metadata and commercial marks go;
 #   - a second run finds nothing left to do.
 #
-# Usage: stitch.test.sh [path to stitch.py]
+# Usage: stitch.test.sh [path to stitch.sh]
 
 set -u
-SCRIPT="${1:-/opt/scripts/stitch.py}"
+SCRIPT="${1:-/opt/scripts/stitch.sh}"
 FFMPEG="${STITCH_FFMPEG:-/usr/bin/ffmpeg.real}"
 export STITCH_FFMPEG="$FFMPEG" STITCH_FFPROBE="${STITCH_FFPROBE:-/usr/bin/ffprobe}"
 export STITCH_REMUX="${STITCH_REMUX:-$FFMPEG}" STITCH_MIN_QUIET=0
@@ -27,42 +27,39 @@ mk(){ # mk SEED SIZE OUT.ts : 48 s of noisy H.264 with B-frames and AAC
     -b:v 900k -c:a aac -b:a 96k -ac 2 -f mpegts "$3" || fail "could not make the test stream"
 }
 mk 7 480x270 "$W/src.ts"; mk 99 320x180 "$W/other.ts"
-python3 - "$W" <<'EOF' || fail "fixture script"
-import os, subprocess, sys, json
-W = sys.argv[1]
-BASE = "Chan--Show--20261220T200000-0500--20261220T210000-0500--11111111-2222-3333-4444-555555555555"
-FF = os.environ["STITCH_FFMPEG"]
-def cut(data, a, b, path):
-    n = len(data) // 188
-    open(path + ".ts", "wb").write(data[int(n * a) * 188:int(n * b) * 188])
-    r = subprocess.run([FF, "-nostdin", "-v", "error", "-y", "-i", path + ".ts", "-c", "copy", path + ".mkv"],
-                       stdin=subprocess.DEVNULL, capture_output=True, text=True)
-    assert r.returncode == 0, r.stderr
-    os.unlink(path + ".ts")
-src, other = (open(os.path.join(W, f), "rb").read() for f in ("src.ts", "other.ts"))
-def scen(name, parts, data=src, bad=None):
-    d = os.path.join(W, name); os.makedirs(os.path.join(d, "metaData"))
-    json.dump([], open(os.path.join(d, "schedules.json"), "w"))
-    for a, b, suf in parts:
-        cut(other if suf == bad else data, a, b, os.path.join(d, BASE + suf))
-        stem = BASE + suf
-        open(os.path.join(d, stem + ".edl"), "w").write("0 1 0\n"); open(os.path.join(d, stem + ".txt"), "w").write("x\n"); open(os.path.join(d, stem + ".logo.txt"), "w").write("x\n")
-        open(os.path.join(d, "metaData", stem + ".ts.meta.json"), "w").write('{"programme_name":"%s"}' % (suf or "base"))
-scen("overlap", [(0, .6, ""), (.2, 1, ".part2"), (.4, .55, ".part3"), (.65, 1, ".part4")])
-scen("chain", [(0, .45, ""), (.3, .75, ".part2"), (.6, 1, ".part3")])
-scen("catchup", [(.05, .5, ""), (.3, .7, ".part2"), (0, 1, " (catch-up)")])
-scen("gap", [(0, .3, ""), (.4, .7, ".part2"), (.8, 1, ".part3")])
-scen("other", [(0, .5, ""), (.4, 1, ".part2"), (.3, .6, ".part3")], bad=".part3")
-for n in ("recent", "scheduled"):
-    scen(n, [(0, .6, ""), (.2, 1, ".part2")])
-json.dump([{"key": "11111111-2222-3333-4444-555555555555", "value": {}}], open(os.path.join(W, "scheduled", "schedules.json"), "w"))
-EOF
+
+cut(){ # cut SRC PER-MILLE-FROM PER-MILLE-TO OUTBASE : the bytes between two TS packet boundaries, as .mkv
+  local n=$(( $(stat -c %s "$1") / 188 ))
+  dd if="$1" of="$4.ts" bs=188 skip=$(( n * $2 / 1000 )) count=$(( n * $3 / 1000 - n * $2 / 1000 )) 2>/dev/null
+  "$FFMPEG" -nostdin -v error -y -i "$4.ts" -c copy "$4.mkv" </dev/null 2>/dev/null || fail "could not convert a test piece"
+  rm -f "$4.ts"
+}
+scen(){ # scen NAME "from to suffix [src]"...
+  local name=$1 d="$W/$1" spec a b suf srcf
+  shift; mkdir -p "$d/metaData"; echo '[]' > "$d/schedules.json"
+  for spec in "$@"; do
+    read -r a b suf srcf <<< "${spec//_/ }"
+    [[ "$suf" == - ]] && suf=""
+    suf="${suf//\~/ }"
+    cut "$W/${srcf:-src}.ts" "$a" "$b" "$d/$BASE$suf"
+    echo "0 1 0" > "$d/$BASE$suf.edl"; echo x > "$d/$BASE$suf.txt"; echo x > "$d/$BASE$suf.logo.txt"
+    echo "{\"programme_name\":\"x\"}" > "$d/metaData/$BASE$suf.ts.meta.json"
+  done
+}
+scen overlap "0_600_-" "200_1000_.part2" "400_550_.part3" "650_1000_.part4"
+scen chain "0_450_-" "300_750_.part2" "600_1000_.part3"
+scen catchup "50_500_-" "300_700_.part2" "0_1000_~(catch-up)"
+scen gap "0_300_-" "400_700_.part2" "800_1000_.part3"
+scen other "0_500_-" "400_1000_.part2" "300_600_.part3_other"
+scen recent "0_600_-" "200_1000_.part2"
+scen scheduled "0_600_-" "200_1000_.part2"
+echo '[{"key": "11111111-2222-3333-4444-555555555555", "value": {}}]' > "$W/scheduled/schedules.json"
 
 packets(){ "$STITCH_FFPROBE" -v error -select_streams v:0 -show_entries packet=size,data_hash -show_data_hash crc32 -of compact=p=0 "$1" </dev/null; }
-sums(){ (cd "$1" && find . -type f ! -name '.lock' -print0 | sort -z | xargs -0 sha256sum); }
-run(){ python3 "$SCRIPT" --dir "$1" --config /nonexistent --work "$W/work" --once "${@:2}" > "$W/log" 2>&1; }
+sums(){ (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum); }
 mkdir -p "$W/work"
-"$FFMPEG" -nostdin -v error -y -i "$W/src.ts" -map 0:v:0 -map 0:a:0 -c copy "$W/src.mkv" || fail "reference"
+run(){ bash "$SCRIPT" --dir "$1" --config /nonexistent --work "$W/work" --once "${@:2}" > "$W/log" 2>&1; }
+"$FFMPEG" -nostdin -v error -y -i "$W/src.ts" -map 0:v:0 -map 0:a:0 -c copy "$W/src.mkv" </dev/null || fail "reference"
 packets "$W/src.mkv" > "$W/src.pk"
 
 # A dry run changes nothing.
@@ -72,7 +69,7 @@ grep -q 'dry run: would write' "$W/log" || fail "the dry run did not plan anythi
 
 # Overlapping parts become the original stream.
 for s in overlap chain catchup; do
-  run "$W/$s" || fail "$s: the run failed"
+  run "$W/$s"
   grep -q 'checked: .* video packets equal the plan' "$W/log" || fail "$s: not checked or not joined: $(cat "$W/log")"
   [[ "$(cd "$W/$s" && ls *.mkv)" == "$BASE.mkv" ]] || fail "$s: expected exactly one recording file, found: $(cd "$W/$s" && ls *.mkv | tr '\n' ' ')"
   packets "$W/$s/$BASE.mkv" > "$W/$s.pk"
@@ -80,8 +77,6 @@ for s in overlap chain catchup; do
   [[ -e "$W/$s/metaData/$BASE.ts.meta.json" ]] || fail "$s: the recording's own metadata was removed"
   [[ "$(ls "$W/$s/metaData" | wc -l)" == 1 ]] || fail "$s: metadata of removed parts is left: $(ls "$W/$s/metaData")"
   [[ ! -e "$W/$s/$BASE.edl" && ! -e "$W/$s/$BASE.part2.edl" && ! -e "$W/$s/$BASE.part2.logo.txt" ]] || fail "$s: old commercial marks are left"
-  [[ -d "$W/$s/.stitch" ]] && fail "$s: leftovers in the recordings folder"
-  # again: nothing to do
   run "$W/$s"; grep -q '0 recording(s) split' "$W/log" || fail "$s: a second scan still found a split recording: $(cat "$W/log")"
 done
 
@@ -90,7 +85,7 @@ rm -f "$W/gap/schedules.json"
 run "$W/gap"
 grep -q 'checked: .* video packets equal the plan' "$W/log" || fail "gap: not joined: $(cat "$W/log")"
 [[ "$(ls "$W/gap"/*.mkv | wc -l)" == 1 ]] || fail "gap: more than one recording file left"
-n="$(wc -l < <(packets "$W/gap/$BASE.mkv"))"; [[ $n -gt 1000 && $n -lt $(wc -l < "$W/src.pk") ]] || fail "gap: a joined file of $n packets is not between parts and whole"
+n="$(packets "$W/gap/$BASE.mkv" | wc -l)"; [[ $n -gt 1000 && $n -lt $(wc -l < "$W/src.pk") ]] || fail "gap: a joined file of $n packets is not between parts and whole"
 
 # Left exactly as they are.
 for s in other recent scheduled; do

@@ -20,7 +20,7 @@ DATA_DIR="${ENTRYPOINT_TEST_DATA_DIR:-/root/SnappierServer}"
 CONFIG_FILE="${ENTRYPOINT_TEST_CONFIG:-$DATA_DIR/config.json}"
 SERVER_BIN="${ENTRYPOINT_TEST_SERVER:-/opt/SnappierServer/snappier-server-cli}"
 COMSKIP_RESUME="${ENTRYPOINT_TEST_COMSKIP:-/opt/scripts/comskip_resume.sh}"
-STITCH="${ENTRYPOINT_TEST_STITCH:-/opt/scripts/stitch.py}"
+STITCH="${ENTRYPOINT_TEST_STITCH:-/opt/scripts/stitch.sh}"
 SERVER_DIR="$(dirname -- "$SERVER_BIN")"
 SERVER_PORT=8000
 SERVER_HOST=0.0.0.0
@@ -172,13 +172,13 @@ case "${STITCH_RECORDINGS:-false}" in
     log "does not know about it and will not help with it. It exists only in this Docker image."
     log "It joins the pieces of a recording that was split (for example by a server restart),"
     log "deletes the pieces afterwards, and leaves a jump cut where time is missing. Use at your own risk."
-    if [[ -f "$STITCH" ]] && command -v python3 > /dev/null; then
+    if [[ -f "$STITCH" ]]; then
       out="$DATA_DIR/logs/stitch.log"
       if ! { : >> "$out"; } 2>/dev/null; then out=/dev/null; fi
-      ( setsid python3 "$STITCH" --dir "$DATA_DIR/Recordings" --config "$CONFIG_FILE" 2>&1 < /dev/null | tee -a "$out" & )
+      ( setsid bash "$STITCH" --dir "$DATA_DIR/Recordings" --config "$CONFIG_FILE" 2>&1 < /dev/null | tee -a "$out" & )
       item "Stitcher:" "started in the background (log: $out)"
     else
-      item "Stitcher:" "WARNING: $STITCH or python3 is missing; not started"
+      item "Stitcher:" "WARNING: $STITCH is missing; not started"
     fi ;;
 esac
 
