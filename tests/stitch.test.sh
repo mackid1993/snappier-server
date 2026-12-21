@@ -46,7 +46,7 @@ def scen(name, parts, data=src, bad=None):
     for a, b, suf in parts:
         cut(other if suf == bad else data, a, b, os.path.join(d, BASE + suf))
         stem = BASE + suf
-        open(os.path.join(d, stem + ".edl"), "w").write("0 1 0\n"); open(os.path.join(d, stem + ".txt"), "w").write("x\n")
+        open(os.path.join(d, stem + ".edl"), "w").write("0 1 0\n"); open(os.path.join(d, stem + ".txt"), "w").write("x\n"); open(os.path.join(d, stem + ".logo.txt"), "w").write("x\n")
         open(os.path.join(d, "metaData", stem + ".ts.meta.json"), "w").write('{"programme_name":"%s"}' % (suf or "base"))
 scen("overlap", [(0, .6, ""), (.2, 1, ".part2"), (.4, .55, ".part3"), (.65, 1, ".part4")])
 scen("chain", [(0, .45, ""), (.3, .75, ".part2"), (.6, 1, ".part3")])
@@ -79,13 +79,14 @@ for s in overlap chain catchup; do
   cmp -s "$W/$s.pk" "$W/src.pk" || fail "$s: the joined video is not the original stream ($(wc -l < "$W/$s.pk") packets, original $(wc -l < "$W/src.pk"))"
   [[ -e "$W/$s/metaData/$BASE.ts.meta.json" ]] || fail "$s: the recording's own metadata was removed"
   [[ "$(ls "$W/$s/metaData" | wc -l)" == 1 ]] || fail "$s: metadata of removed parts is left: $(ls "$W/$s/metaData")"
-  [[ ! -e "$W/$s/$BASE.edl" && ! -e "$W/$s/$BASE.part2.edl" ]] || fail "$s: old commercial marks are left"
+  [[ ! -e "$W/$s/$BASE.edl" && ! -e "$W/$s/$BASE.part2.edl" && ! -e "$W/$s/$BASE.part2.logo.txt" ]] || fail "$s: old commercial marks are left"
   [[ -d "$W/$s/.stitch" ]] && fail "$s: leftovers in the recordings folder"
   # again: nothing to do
   run "$W/$s"; grep -q '0 recording(s) split' "$W/log" || fail "$s: a second scan still found a split recording: $(cat "$W/log")"
 done
 
-# Parts with no overlap are joined end to end.
+# Parts with no overlap are joined end to end. (A server that never scheduled anything has no schedules.json.)
+rm -f "$W/gap/schedules.json"
 run "$W/gap"
 grep -q 'checked: .* video packets equal the plan' "$W/log" || fail "gap: not joined: $(cat "$W/log")"
 [[ "$(ls "$W/gap"/*.mkv | wc -l)" == 1 ]] || fail "gap: more than one recording file left"

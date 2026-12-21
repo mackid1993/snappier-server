@@ -381,7 +381,7 @@ def verify(out, expect, ekeys, sig, joins):
 # One recording
 # ---------------------------------------------------------------------------------------------
 def sidecars(folder, stem, with_meta):
-    out = [os.path.join(folder, stem + e) for e in (".edl", ".txt", ".log") if os.path.exists(os.path.join(folder, stem + e))]
+    out = [os.path.join(folder, stem + e) for e in (".edl", ".txt", ".log", ".logo.txt") if os.path.exists(os.path.join(folder, stem + e))]
     meta = os.path.join(folder, "metaData")
     if with_meta and os.path.isdir(meta):
         out += [os.path.join(meta, f) for f in os.listdir(meta) if f.startswith(stem + ".") and f.endswith(".meta.json")]
@@ -528,9 +528,12 @@ def scan(folder, config, dry, work=None, only=""):
         if not f.startswith("."):
             os.unlink(os.path.join(work, f))
     try:
-        with open(os.path.join(folder, "schedules.json")) as f:
-            sched = json.load(f)
-        scheduled = {e.get("key") for e in sched} if isinstance(sched, list) else set(sched)
+        if os.path.exists(os.path.join(folder, "schedules.json")):
+            with open(os.path.join(folder, "schedules.json")) as f:
+                sched = json.load(f)
+            scheduled = {e.get("key") for e in sched} if isinstance(sched, list) else set(sched)
+        else:
+            scheduled = set()           # the server writes the file when it first schedules something
     except (OSError, ValueError):
         log("cannot read schedules.json; a recording that is still running could not be told from a finished one, so this scan does nothing")
         return
