@@ -50,18 +50,25 @@ scen overlap "0_600_-" "200_1000_.part2" "400_550_.part3" "650_1000_.part4"
 scen chain "0_450_-" "300_750_.part2" "600_1000_.part3"
 scen catchup "50_500_-" "300_700_.part2" "0_1000_~(catch-up)"
 scen gap "0_300_-" "400_700_.part2" "800_1000_.part3"
+scen dtsbad "0_600_-" "200_1000_.part2"
+scen dtsmissing "0_600_-" "200_1000_.part2"
 scen other "0_500_-" "400_1000_.part2" "300_600_.part3_other"
 scen recent "0_600_-" "200_1000_.part2"
 scen scheduled "0_600_-" "200_1000_.part2"
 echo '[{"key": "11111111-2222-3333-4444-555555555555", "value": {}}]' > "$W/scheduled/schedules.json"
 
 packets(){ "$STITCH_FFPROBE" -v error -select_streams v:0 -show_entries packet=size,data_hash -show_data_hash crc32 -of compact=p=0 "$1" </dev/null; }
+strict_dts(){ # file stream-selector: DTS must strictly increase in packet order
+  "$STITCH_FFPROBE" -v error -select_streams "$2" -show_entries packet=dts_time -of csv=p=0 "$1" </dev/null | awk '
+    /^-?[0-9]+([.][0-9]+)?$/ { d = $1 + 0; if (n && d <= prev) { printf "packet %d DTS %.6f is not after %.6f\n", NR, d, prev; bad=1; exit } prev=d; n++ }
+    END { if (!n) bad=1; exit bad }
+  '
+}
 sums(){ (cd "$1" && find . -type f -print0 | sort -z | xargs -0 sha256sum); }
 mkdir -p "$W/work"
 run(){ bash "$SCRIPT" --dir "$1" --config /nonexistent --work "$W/work" --once "${@:2}" > "$W/log" 2>&1; }
 "$FFMPEG" -nostdin -v error -y -i "$W/src.ts" -map 0:v:0 -map 0:a:0 -c copy "$W/src.mkv" </dev/null || fail "reference"
 packets "$W/src.mkv" > "$W/src.pk"
-
 # A dry run changes nothing.
 before="$(sums "$W/overlap")"; run "$W/overlap" --dry-run
 [[ "$(sums "$W/overlap")" == "$before" ]] || fail "a dry run changed files"
@@ -74,17 +81,47 @@ for s in overlap chain catchup; do
   [[ "$(cd "$W/$s" && ls *.mkv)" == "$BASE.mkv" ]] || fail "$s: expected exactly one recording file, found: $(cd "$W/$s" && ls *.mkv | tr '\n' ' ')"
   packets "$W/$s/$BASE.mkv" > "$W/$s.pk"
   cmp -s "$W/$s.pk" "$W/src.pk" || fail "$s: the joined video is not the original stream ($(wc -l < "$W/$s.pk") packets, original $(wc -l < "$W/src.pk"))"
+  dts_error="$(strict_dts "$W/$s/$BASE.mkv" v:0)" || fail "$s: non-increasing video DTS: $dts_error"
+  dts_error="$(strict_dts "$W/$s/$BASE.mkv" a:0)" || fail "$s: non-increasing audio DTS: $dts_error"
   [[ -e "$W/$s/metaData/$BASE.ts.meta.json" ]] || fail "$s: the recording's own metadata was removed"
   [[ "$(ls "$W/$s/metaData" | wc -l)" == 1 ]] || fail "$s: metadata of removed parts is left: $(ls "$W/$s/metaData")"
   [[ ! -e "$W/$s/$BASE.edl" && ! -e "$W/$s/$BASE.part2.edl" && ! -e "$W/$s/$BASE.part2.logo.txt" ]] || fail "$s: old commercial marks are left"
   run "$W/$s"; grep -q '0 recording(s) split' "$W/log" || fail "$s: a second scan still found a split recording: $(cat "$W/log")"
 done
 
+# A candidate with duplicate decode timestamps must not replace or delete its source parts.
+cat > "$W/ffprobe-dts-bad" <<'SH'
+#!/bin/bash
+if [[ " $* " == *"packet=dts_time"* && " $* " == *"v:0"* && " $* " == *"/joined.mkv"* ]]; then
+  if [[ "${STITCH_TEST_DTS_MODE:-duplicate}" == missing ]]; then
+    printf '%s\n' 0.000000 N/A 0.066000
+  else
+    printf '%s\n' 0.000000 0.033000 0.033000
+  fi
+  exit 0
+fi
+exec /usr/bin/ffprobe "$@"
+SH
+chmod +x "$W/ffprobe-dts-bad"
+before="$(sums "$W/dtsbad")"
+STITCH_FFPROBE="$W/ffprobe-dts-bad" run "$W/dtsbad"
+grep -q 'video DTS is not strictly increasing' "$W/log" || fail "dtsbad: duplicate DTS was not rejected: $(cat "$W/log")"
+[[ -e "$W/dtsbad/$BASE.mkv" && -e "$W/dtsbad/$BASE.part2.mkv" ]] || fail "dtsbad: source parts were replaced or deleted"
+[[ "$(sums "$W/dtsbad")" == "$before" ]] || fail "dtsbad: source files changed"
+
+before="$(sums "$W/dtsmissing")"
+STITCH_TEST_DTS_MODE=missing STITCH_FFPROBE="$W/ffprobe-dts-bad" run "$W/dtsmissing"
+grep -q 'has missing or invalid DTS' "$W/log" || fail "dtsmissing: missing DTS was not rejected: $(cat "$W/log")"
+[[ -e "$W/dtsmissing/$BASE.mkv" && -e "$W/dtsmissing/$BASE.part2.mkv" ]] || fail "dtsmissing: source parts were replaced or deleted"
+[[ "$(sums "$W/dtsmissing")" == "$before" ]] || fail "dtsmissing: source files changed"
+
 # Parts with no overlap are joined end to end. (A server that never scheduled anything has no schedules.json.)
 rm -f "$W/gap/schedules.json"
 run "$W/gap"
 grep -q 'checked: .* video packets equal the plan' "$W/log" || fail "gap: not joined: $(cat "$W/log")"
 [[ "$(ls "$W/gap"/*.mkv | wc -l)" == 1 ]] || fail "gap: more than one recording file left"
+dts_error="$(strict_dts "$W/gap/$BASE.mkv" v:0)" || fail "gap: non-increasing video DTS: $dts_error"
+dts_error="$(strict_dts "$W/gap/$BASE.mkv" a:0)" || fail "gap: non-increasing audio DTS: $dts_error"
 n="$(packets "$W/gap/$BASE.mkv" | wc -l)"; [[ $n -gt 1000 && $n -lt $(wc -l < "$W/src.pk") ]] || fail "gap: a joined file of $n packets is not between parts and whole"
 
 # Left exactly as they are.

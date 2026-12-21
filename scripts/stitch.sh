@@ -267,6 +267,24 @@ verify(){ # out expecttok(file) hasaudio joinsfile -> sets CHECKED_N CHECKED_DUR
       die "the audio has a hole or a repeat at the ${bad} s"; return 1
     fi
   fi
+  # Stream-copy concatenation can preserve packet bytes while creating duplicate/backwards DTS.
+  # Reject that candidate before replacing the recording or deleting its source parts.
+  local -a dts_streams=(v:0)
+  [[ "$asig" == "-" ]] || dts_streams+=(a:0)
+  local stream dtsfile label
+  for stream in "${dts_streams[@]}"; do
+    label=video; [[ "$stream" == a:0 ]] && label=audio
+    dtsfile="$W/out.${stream//:/_}.dts"
+    if ! "${NICE[@]}" "$FFPROBE" -v error -select_streams "$stream" -show_entries packet=dts_time -of csv=p=0 "$out" </dev/null > "$dtsfile" 2>/dev/null; then
+      die "the joined file's $label DTS cannot be read"; return 1
+    fi
+    bad="$(awk '
+      { if ($0 !~ /^-?[0-9]+([.][0-9]+)?$/) { if (!n) next; printf "packet %d has missing or invalid DTS: %s", NR, $0; bad=1; exit }
+        d = $1 + 0; if (n && d <= prev) { printf "packet %d DTS %.6f is not after %.6f", NR, d, prev; bad=1; exit } prev=d; n++ }
+      END { if (!n && !bad) { print "no numeric DTS"; bad=1 } exit bad }
+    ' "$dtsfile")"
+    [[ -z "$bad" ]] || { die "the joined file's $label DTS is not strictly increasing: $bad"; return 1; }
+  done
   for t in $(awk -v f="$first" -v l="$last" -v jf="$joins" 'BEGIN {
       print f; print (l - 12 > f) ? l - 12 : f
       while ((getline line < jf) > 0) { split(line, p, " "); x = f + p[1] - 4; print (x > f) ? x : f } }'); do
