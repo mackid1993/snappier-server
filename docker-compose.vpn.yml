@@ -72,9 +72,10 @@ services:
       # ── EXPERIMENTAL: RECORDING STITCHER (OFF) ──────────────────────────────
       # Not part of Snappier Server; NOT SUPPORTED by Snappy Code, its development team.
       # Deletes source pieces after checking the merged recording. Missing footage leaves gaps or jumps.
-      # Recordings may be corrupted or lost. Keep backups. No support or warranty; use at your own risk.
+      # DANGER: CAN CORRUPT FILES OR DESTROY RECORDINGS even when checks pass. Keep backups.
+      # No support or warranty. Use entirely at your own risk.
       # Opt in only after reading the experimental section at the bottom of example.env or example.vpn.env.
-      STITCH_RECORDINGS: "${STITCH_RECORDINGS:-false}" # Left alone it is false: nothing runs and no file is ever touched. true joins the pieces of a recording the server split (for example after a restart) into one file and DELETES the pieces. Read the README section first
+      STITCH_RECORDINGS: "${STITCH_RECORDINGS:-false}" # false: never runs or touches files. true: CAN CORRUPT FILES OR DESTROY RECORDINGS and deletes the original pieces after checks. Read the README warning first
       # Snappier's own settings (guide, recordings, commercial detection and so on) are made in its dashboard and saved in config.json, not here.
 
     # ── Storage ─────────────────────────────────────────────────────────────

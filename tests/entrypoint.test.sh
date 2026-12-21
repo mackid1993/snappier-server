@@ -237,7 +237,8 @@ grep -q 'NOT PART OF SNAPPIER SERVER' "$W/out" || fail "the stitcher's warning i
 grep -q 'NOT SUPPORTED by Snappy Code' "$W/out" || fail "the warning does not identify the unsupported helper"
 grep -q 'DELETES source pieces' "$W/out" || fail "the warning does not disclose source-file deletion"
 grep -q 'gaps and jumps' "$W/out" || fail "the warning does not disclose missing footage"
-grep -q 'corrupted or lost. Keep backups.' "$W/out" || fail "the warning does not disclose corruption and loss"
+grep -q 'CAN CORRUPT FILES OR DESTROY RECORDINGS, EVEN WHEN CHECKS PASS.' "$W/out" || fail "the warning does not disclose corruption and loss"
+grep -q 'Keep independent backups.' "$W/out" || fail "the warning does not require independent backups"
 grep -qi 'does not know about' "$W/out" && fail "the warning makes an unsupported claim about developer awareness"
 grep -qE 'Stitcher: +started' "$W/out" || fail "the stitcher's start is not logged"
 for _ in $(seq 30); do [[ -e "$W/stitch.args" ]] && break; sleep 0.1; done

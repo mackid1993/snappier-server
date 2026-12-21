@@ -9,7 +9,8 @@
 # Settings: TZ (default UTC, passed on to the server), SNAPPIER_API_TOKEN (written into
 # config.json as api_token, never printed), HOST_IP, HOST_PORT and PUBLIC_BASE_URL (only
 # printed), SNAPPIER_SERVER_VERSION (set by snappier-select.sh, shown in the banner).
-# STITCH_RECORDINGS (default false): true starts the experimental recording stitcher, which is NOT
+# STITCH_RECORDINGS (default false): true starts the experimental stitcher. It CAN CORRUPT FILES OR
+# DESTROY RECORDINGS even when checks pass, and deletes original pieces after checks. Keep backups. It is NOT
 # part of Snappier Server (see the README).
 # Test-only overrides (tests/entrypoint.test.sh): ENTRYPOINT_TEST_DATA_DIR,
 # ENTRYPOINT_TEST_CONFIG, ENTRYPOINT_TEST_SERVER, ENTRYPOINT_TEST_COMSKIP, ENTRYPOINT_TEST_STITCH.
@@ -172,7 +173,8 @@ case "${STITCH_RECORDINGS:-false}" in
     log "Do not contact the Snappier IPTV and Snappier Server development team for stitcher support."
     log "It joins split recordings and DELETES source pieces and associated files after checking the result."
     log "Missing footage from a restart or connection loss cannot be restored; expect gaps and jumps."
-    log "Checks cannot guarantee a usable result. Recordings may be corrupted or lost. Keep backups."
+    log "WARNING: CAN CORRUPT FILES OR DESTROY RECORDINGS, EVEN WHEN CHECKS PASS."
+    log "Verification does not guarantee a valid or playable result. Keep independent backups."
     log "No support or warranty is provided. Use entirely at your own risk."
     if [[ -f "$STITCH" ]]; then
       out="$DATA_DIR/logs/stitch.log"

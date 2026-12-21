@@ -149,9 +149,10 @@ services:
       # ── EXPERIMENTAL: RECORDING STITCHER (OFF) ──────────────────────────────
       # Not part of Snappier Server; NOT SUPPORTED by Snappy Code, its development team.
       # Deletes source pieces after checking the merged recording. Missing footage leaves gaps or jumps.
-      # Recordings may be corrupted or lost. Keep backups. No support or warranty; use at your own risk.
+      # DANGER: CAN CORRUPT FILES OR DESTROY RECORDINGS even when checks pass. Keep backups.
+      # No support or warranty. Use entirely at your own risk.
       # Opt in only after reading the experimental section at the bottom of example.env or example.vpn.env.
-      STITCH_RECORDINGS: "${STITCH_RECORDINGS:-false}" # Left alone it is false: nothing runs and no file is ever touched. true joins the pieces of a recording the server split (for example after a restart) into one file and DELETES the pieces. Read the README section first
+      STITCH_RECORDINGS: "${STITCH_RECORDINGS:-false}" # false: never runs or touches files. true: CAN CORRUPT FILES OR DESTROY RECORDINGS and deletes the original pieces after checks. Read the README warning first
       # Snappier's own settings (guide, recordings, commercial detection and so on) are made in its dashboard and saved in config.json, not here.
 
     # ── Storage ─────────────────────────────────────────────────────────────
@@ -502,12 +503,14 @@ SNAPPIER_API_TOKEN=
 # PART 9: EXPERIMENTAL AND UNSUPPORTED: recording stitcher (optional, off)
 # #####################################################################################################
 
-# !!! EXPERIMENTAL AND UNSUPPORTED. USE AT YOUR OWN RISK. !!!
+# !!! EXPERIMENTAL AND UNSUPPORTED. CAN CORRUPT OR DESTROY RECORDINGS. USE AT YOUR OWN RISK. !!!
 # This Docker-image helper is not part of Snappier Server and is not supported by Snappy Code,
 # the development team behind Snappier IPTV and Snappier Server. Do not contact them for stitcher support.
 # After checking a merged recording, it DELETES the source pieces and their associated files.
 # Missing footage from a server restart or connection loss cannot be restored: expect gaps and jumps.
-# Its checks cannot guarantee a usable result. Recordings may be corrupted or lost; keep backups.
+# !!! WARNING: THIS CAN CORRUPT FILES OR DESTROY RECORDINGS. CHECKS DO NOT PREVENT EVERY FAILURE. !!!
+# A successful check does not guarantee a playable or valid result. Keep independent backups of
+# anything you cannot afford to lose before enabling it.
 # No support or warranty is provided. Leave false below unless you accept these risks; change to true
 # only to opt in.
 
@@ -527,6 +530,9 @@ SNAPPIER_API_TOKEN=
 # Read the README section "Recording stitcher" before turning this on. Progress is logged to
 #   docker logs snappier-server        and        DATA_DIR/logs/stitch.log
 # Default: false
+# false is safe: the stitcher does not run or touch files. To opt in, change false to true.
+# true accepts the risk of file corruption, recording loss, gaps, jumps, and deletion of the
+# original pieces after checks.
 STITCH_RECORDINGS=false
 ```
 
@@ -721,9 +727,10 @@ services:
       # ── EXPERIMENTAL: RECORDING STITCHER (OFF) ──────────────────────────────
       # Not part of Snappier Server; NOT SUPPORTED by Snappy Code, its development team.
       # Deletes source pieces after checking the merged recording. Missing footage leaves gaps or jumps.
-      # Recordings may be corrupted or lost. Keep backups. No support or warranty; use at your own risk.
+      # DANGER: CAN CORRUPT FILES OR DESTROY RECORDINGS even when checks pass. Keep backups.
+      # No support or warranty. Use entirely at your own risk.
       # Opt in only after reading the experimental section at the bottom of example.env or example.vpn.env.
-      STITCH_RECORDINGS: "${STITCH_RECORDINGS:-false}" # Left alone it is false: nothing runs and no file is ever touched. true joins the pieces of a recording the server split (for example after a restart) into one file and DELETES the pieces. Read the README section first
+      STITCH_RECORDINGS: "${STITCH_RECORDINGS:-false}" # false: never runs or touches files. true: CAN CORRUPT FILES OR DESTROY RECORDINGS and deletes the original pieces after checks. Read the README warning first
       # Snappier's own settings (guide, recordings, commercial detection and so on) are made in its dashboard and saved in config.json, not here.
 
     # ── Storage ─────────────────────────────────────────────────────────────
@@ -1254,12 +1261,14 @@ HTTPPROXY=off
 # PART 9: EXPERIMENTAL AND UNSUPPORTED: recording stitcher (optional, off)
 # #####################################################################################################
 
-# !!! EXPERIMENTAL AND UNSUPPORTED. USE AT YOUR OWN RISK. !!!
+# !!! EXPERIMENTAL AND UNSUPPORTED. CAN CORRUPT OR DESTROY RECORDINGS. USE AT YOUR OWN RISK. !!!
 # This Docker-image helper is not part of Snappier Server and is not supported by Snappy Code,
 # the development team behind Snappier IPTV and Snappier Server. Do not contact them for stitcher support.
 # After checking a merged recording, it DELETES the source pieces and their associated files.
 # Missing footage from a server restart or connection loss cannot be restored: expect gaps and jumps.
-# Its checks cannot guarantee a usable result. Recordings may be corrupted or lost; keep backups.
+# !!! WARNING: THIS CAN CORRUPT FILES OR DESTROY RECORDINGS. CHECKS DO NOT PREVENT EVERY FAILURE. !!!
+# A successful check does not guarantee a playable or valid result. Keep independent backups of
+# anything you cannot afford to lose before enabling it.
 # No support or warranty is provided. Leave false below unless you accept these risks; change to true
 # only to opt in.
 
@@ -1279,6 +1288,9 @@ HTTPPROXY=off
 # Read the README section "Recording stitcher" before turning this on. Progress is logged to
 #   docker logs snappier-server        and        DATA_DIR/logs/stitch.log
 # Default: false
+# false is safe: the stitcher does not run or touch files. To opt in, change false to true.
+# true accepts the risk of file corruption, recording loss, gaps, jumps, and deletion of the
+# original pieces after checks.
 STITCH_RECORDINGS=false
 ```
 
@@ -1545,13 +1557,16 @@ To also reset Snappier Server's settings, delete `data/config.json` before start
 ## Recording stitcher (experimental, unsupported)
 
 > [!CAUTION]
-> **UNSUPPORTED EXPERIMENT. This is not part of Snappier Server, and it is not supported by Snappy Code.**
+> **UNSUPPORTED EXPERIMENT. IT CAN CORRUPT FILES OR DESTROY RECORDINGS, EVEN WHEN ITS CHECKS PASS.**
+> This is not part of Snappier Server, and it is not supported by Snappy Code.
 >
 > - This helper exists in this Docker image only. It is **not supported by Snappy Code**, the development team
 >   behind Snappier IPTV and Snappier Server. Do not contact them for stitcher support.
 > - Missing footage from a server restart or connection loss **cannot be restored**. Joined recordings can have
 >   gaps and jumps where that footage is missing.
-> - Its checks **cannot guarantee a usable result**. Recordings may be corrupted or lost. Keep backups before enabling it.
+> - **There is a real risk of file corruption or complete recording loss.** Verification cannot detect every
+>   problem or guarantee a valid, playable result. Keep independent backups of anything you cannot afford to lose
+>   **before enabling it**. The original pieces are deleted after checks, so they are not a backup afterward.
 > - It comes with **no support and no warranty**. Issues, questions and requests about it are not accepted.
 > - It is **off by default**. Turning it on is entirely **at your own risk**.
 > - It **deletes files** in your Recordings folder (the pieces, once the joined file has passed its checks). Keep a backup
@@ -1695,7 +1710,7 @@ Defaults apply when a line is empty or missing. Every variable in `.env` reaches
 
 | Variable | Default | What it does |
 |---|---|---|
-| `STITCH_RECORDINGS` | `false` | `true` starts the recording stitcher, which joins the pieces of a recording the server split and **deletes the pieces**. Off by default. At your own risk. |
+| `STITCH_RECORDINGS` | `false` | **Experimental: can corrupt files or destroy recordings even when checks pass.** Joins split recordings and deletes the original pieces after checks. Keep independent backups. Off by default. At your own risk. |
 
 **VPN** (`example.vpn.env` only; these are gluetun's own variables, see the
 [gluetun wiki](https://github.com/qdm12/gluetun-wiki))

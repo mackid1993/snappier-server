@@ -6,7 +6,9 @@
 # It is OFF by default; STITCH_RECORDINGS=true in .env opts in. After checking a merged recording,
 # it DELETES the source pieces and associated files. Missing footage from a restart or connection loss
 # leaves gaps or jumps. Checks cannot guarantee a usable result: recordings may be corrupted or lost.
-# Keep backups. No support or warranty is provided. Use entirely at your own risk.
+# WARNING: THIS CAN CORRUPT FILES OR DESTROY RECORDINGS, EVEN WHEN CHECKS PASS. Verification does
+# not guarantee a valid or playable result. Keep independent backups before enabling it.
+# No support or warranty is provided. Use entirely at your own risk.
 #
 # What it does: the server splits one recording into several files when a connection drops or the
 # server restarts (<name>.mkv, <name>.part2.mkv, ...), and may add a "(catch-up)" copy of the whole
