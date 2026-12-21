@@ -1,9 +1,12 @@
 #!/bin/bash
 # [mackid1993/snappier-server] EXPERIMENTAL RECORDING STITCHER. NOT PART OF SNAPPIER SERVER.
 #
-# This is a design of this container, not of Snappier Server and not of its developer, who does not
-# know about it, does not support it and has nothing to do with it. It is OFF unless
-# STITCH_RECORDINGS=true is set in .env. It rewrites and DELETES files in the Recordings folder.
+# This Docker-image helper is not part of Snappier Server and is not supported by Snappy Code,
+# the development team behind Snappier IPTV and Snappier Server. Do not contact them for stitcher support.
+# It is OFF by default; STITCH_RECORDINGS=true in .env opts in. After checking a merged recording,
+# it DELETES the source pieces and associated files. Missing footage from a restart or connection loss
+# leaves gaps or jumps. Checks cannot guarantee a usable result: recordings may be corrupted or lost.
+# Keep backups. No support or warranty is provided. Use entirely at your own risk.
 #
 # What it does: the server splits one recording into several files when a connection drops or the
 # server restarts (<name>.mkv, <name>.part2.mkv, ...), and may add a "(catch-up)" copy of the whole

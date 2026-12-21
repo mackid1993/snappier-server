@@ -70,9 +70,10 @@ services:
       NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-void}" # Which NVIDIA GPU the container gets: all, or one GPU's UUID from nvidia-smi -L. Left alone it is void (no GPU)
       NVIDIA_DRIVER_CAPABILITIES: "${NVIDIA_DRIVER_CAPABILITIES:-compute,video,utility}" # Driver parts passed in. video is what NVENC and NVDEC need. Left alone it is compute,video,utility
       # ── EXPERIMENTAL: RECORDING STITCHER (OFF) ──────────────────────────────
-      # UNSUPPORTED. NOT PART OF SNAPPIER SERVER. NOT SUPPORTED BY ITS DEVELOPER, who did not make it, does not know about it and will not help with it.
-      # It is the maintainer's own creation, it exists only in this Docker image, and it was made for his own recordings. No support, no warranty,
-      # your mileage may vary, and you use it entirely at your own risk. Never contact the developer about it. It DELETES files.
+      # Not part of Snappier Server; NOT SUPPORTED by Snappy Code, its development team.
+      # Deletes source pieces after checking the merged recording. Missing footage leaves gaps or jumps.
+      # Recordings may be corrupted or lost. Keep backups. No support or warranty; use at your own risk.
+      # Opt in only after reading the experimental section at the bottom of example.env or example.vpn.env.
       STITCH_RECORDINGS: "${STITCH_RECORDINGS:-false}" # Left alone it is false: nothing runs and no file is ever touched. true joins the pieces of a recording the server split (for example after a restart) into one file and DELETES the pieces. Read the README section first
       # Snappier's own settings (guide, recordings, commercial detection and so on) are made in its dashboard and saved in config.json, not here.
 

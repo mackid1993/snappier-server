@@ -234,7 +234,11 @@ ep_lines_ok "stitcher off"
 STITCH_RECORDINGS=true run_ep
 [[ $ELAPSED -lt 2 ]] || fail "the start waited for the stitcher (${ELAPSED}s)"
 grep -q 'NOT PART OF SNAPPIER SERVER' "$W/out" || fail "the stitcher's warning is missing"
-grep -q 'NOT SUPPORTED' "$W/out" || fail "the warning does not say it is unsupported"
+grep -q 'NOT SUPPORTED by Snappy Code' "$W/out" || fail "the warning does not identify the unsupported helper"
+grep -q 'DELETES source pieces' "$W/out" || fail "the warning does not disclose source-file deletion"
+grep -q 'gaps and jumps' "$W/out" || fail "the warning does not disclose missing footage"
+grep -q 'corrupted or lost. Keep backups.' "$W/out" || fail "the warning does not disclose corruption and loss"
+grep -qi 'does not know about' "$W/out" && fail "the warning makes an unsupported claim about developer awareness"
 grep -qE 'Stitcher: +started' "$W/out" || fail "the stitcher's start is not logged"
 for _ in $(seq 30); do [[ -e "$W/stitch.args" ]] && break; sleep 0.1; done
 [[ "$(cat "$W/stitch.args" 2>/dev/null)" == "--dir $D/Recordings --config $CFG" ]] || fail "the stitcher's arguments: $(cat "$W/stitch.args" 2>/dev/null)"

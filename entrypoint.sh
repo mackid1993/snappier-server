@@ -168,12 +168,12 @@ fi
 case "${STITCH_RECORDINGS:-false}" in
   true|TRUE|True|1|yes|YES|Yes|on|ON|On)
     section "Recording stitcher (EXPERIMENTAL)"
-    log "UNSUPPORTED EXPERIMENT. NOT PART OF SNAPPIER SERVER and NOT SUPPORTED by its developer,"
-    log "who did not make it, does not know about it and will not help with it."
-    log "It is the maintainer's own creation, in this Docker image only, made for his own recordings."
-    log "No support, no warranty, your mileage may vary. Never contact the developer about it."
-    log "It joins the pieces of a recording that was split (for example by a server restart),"
-    log "DELETES the pieces afterwards, and leaves a jump cut where time is missing. Use at your own risk."
+    log "UNSUPPORTED EXPERIMENT. NOT PART OF SNAPPIER SERVER; NOT SUPPORTED by Snappy Code."
+    log "Do not contact the Snappier IPTV and Snappier Server development team for stitcher support."
+    log "It joins split recordings and DELETES source pieces and associated files after checking the result."
+    log "Missing footage from a restart or connection loss cannot be restored; expect gaps and jumps."
+    log "Checks cannot guarantee a usable result. Recordings may be corrupted or lost. Keep backups."
+    log "No support or warranty is provided. Use entirely at your own risk."
     if [[ -f "$STITCH" ]]; then
       out="$DATA_DIR/logs/stitch.log"
       if ! { : >> "$out"; } 2>/dev/null; then out=/dev/null; fi

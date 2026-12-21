@@ -147,9 +147,10 @@ services:
       NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-void}" # Which NVIDIA GPU the container gets: all, or one GPU's UUID from nvidia-smi -L. Left alone it is void (no GPU)
       NVIDIA_DRIVER_CAPABILITIES: "${NVIDIA_DRIVER_CAPABILITIES:-compute,video,utility}" # Driver parts passed in. video is what NVENC and NVDEC need. Left alone it is compute,video,utility
       # ── EXPERIMENTAL: RECORDING STITCHER (OFF) ──────────────────────────────
-      # UNSUPPORTED. NOT PART OF SNAPPIER SERVER. NOT SUPPORTED BY ITS DEVELOPER, who did not make it, does not know about it and will not help with it.
-      # It is the maintainer's own creation, it exists only in this Docker image, and it was made for his own recordings. No support, no warranty,
-      # your mileage may vary, and you use it entirely at your own risk. Never contact the developer about it. It DELETES files.
+      # Not part of Snappier Server; NOT SUPPORTED by Snappy Code, its development team.
+      # Deletes source pieces after checking the merged recording. Missing footage leaves gaps or jumps.
+      # Recordings may be corrupted or lost. Keep backups. No support or warranty; use at your own risk.
+      # Opt in only after reading the experimental section at the bottom of example.env or example.vpn.env.
       STITCH_RECORDINGS: "${STITCH_RECORDINGS:-false}" # Left alone it is false: nothing runs and no file is ever touched. true joins the pieces of a recording the server split (for example after a restart) into one file and DELETES the pieces. Read the README section first
       # Snappier's own settings (guide, recordings, commercial detection and so on) are made in its dashboard and saved in config.json, not here.
 
@@ -501,12 +502,14 @@ SNAPPIER_API_TOKEN=
 # PART 9: EXPERIMENTAL AND UNSUPPORTED: recording stitcher (optional, off)
 # #####################################################################################################
 
-# !!! UNSUPPORTED EXPERIMENT. NOT PART OF SNAPPIER SERVER. NOT SUPPORTED BY ITS DEVELOPER. !!!
-# The developer of Snappier Server did not make this, does not know about it, will not support it and
-# must not be contacted about it. It is the maintainer's own creation, it exists only in this Docker
-# image, and it was made for his own recordings. It comes with no support and no warranty, your
-# mileage may vary, and you use it entirely at your own risk. It DELETES files. It is off unless you
-# turn it on below.
+# !!! EXPERIMENTAL AND UNSUPPORTED. USE AT YOUR OWN RISK. !!!
+# This Docker-image helper is not part of Snappier Server and is not supported by Snappy Code,
+# the development team behind Snappier IPTV and Snappier Server. Do not contact them for stitcher support.
+# After checking a merged recording, it DELETES the source pieces and their associated files.
+# Missing footage from a server restart or connection loss cannot be restored: expect gaps and jumps.
+# Its checks cannot guarantee a usable result. Recordings may be corrupted or lost; keep backups.
+# No support or warranty is provided. Leave false below unless you accept these risks; change to true
+# only to opt in.
 
 
 # ----- STITCH_RECORDINGS -----------------------------------------------------------------------------
@@ -716,9 +719,10 @@ services:
       NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-void}" # Which NVIDIA GPU the container gets: all, or one GPU's UUID from nvidia-smi -L. Left alone it is void (no GPU)
       NVIDIA_DRIVER_CAPABILITIES: "${NVIDIA_DRIVER_CAPABILITIES:-compute,video,utility}" # Driver parts passed in. video is what NVENC and NVDEC need. Left alone it is compute,video,utility
       # ── EXPERIMENTAL: RECORDING STITCHER (OFF) ──────────────────────────────
-      # UNSUPPORTED. NOT PART OF SNAPPIER SERVER. NOT SUPPORTED BY ITS DEVELOPER, who did not make it, does not know about it and will not help with it.
-      # It is the maintainer's own creation, it exists only in this Docker image, and it was made for his own recordings. No support, no warranty,
-      # your mileage may vary, and you use it entirely at your own risk. Never contact the developer about it. It DELETES files.
+      # Not part of Snappier Server; NOT SUPPORTED by Snappy Code, its development team.
+      # Deletes source pieces after checking the merged recording. Missing footage leaves gaps or jumps.
+      # Recordings may be corrupted or lost. Keep backups. No support or warranty; use at your own risk.
+      # Opt in only after reading the experimental section at the bottom of example.env or example.vpn.env.
       STITCH_RECORDINGS: "${STITCH_RECORDINGS:-false}" # Left alone it is false: nothing runs and no file is ever touched. true joins the pieces of a recording the server split (for example after a restart) into one file and DELETES the pieces. Read the README section first
       # Snappier's own settings (guide, recordings, commercial detection and so on) are made in its dashboard and saved in config.json, not here.
 
@@ -1250,12 +1254,14 @@ HTTPPROXY=off
 # PART 9: EXPERIMENTAL AND UNSUPPORTED: recording stitcher (optional, off)
 # #####################################################################################################
 
-# !!! UNSUPPORTED EXPERIMENT. NOT PART OF SNAPPIER SERVER. NOT SUPPORTED BY ITS DEVELOPER. !!!
-# The developer of Snappier Server did not make this, does not know about it, will not support it and
-# must not be contacted about it. It is the maintainer's own creation, it exists only in this Docker
-# image, and it was made for his own recordings. It comes with no support and no warranty, your
-# mileage may vary, and you use it entirely at your own risk. It DELETES files. It is off unless you
-# turn it on below.
+# !!! EXPERIMENTAL AND UNSUPPORTED. USE AT YOUR OWN RISK. !!!
+# This Docker-image helper is not part of Snappier Server and is not supported by Snappy Code,
+# the development team behind Snappier IPTV and Snappier Server. Do not contact them for stitcher support.
+# After checking a merged recording, it DELETES the source pieces and their associated files.
+# Missing footage from a server restart or connection loss cannot be restored: expect gaps and jumps.
+# Its checks cannot guarantee a usable result. Recordings may be corrupted or lost; keep backups.
+# No support or warranty is provided. Leave false below unless you accept these risks; change to true
+# only to opt in.
 
 
 # ----- STITCH_RECORDINGS -----------------------------------------------------------------------------
@@ -1541,12 +1547,12 @@ To also reset Snappier Server's settings, delete `data/config.json` before start
 > [!CAUTION]
 > **UNSUPPORTED EXPERIMENT. This is not part of Snappier Server, and it is not supported by Snappy Code.**
 >
-> - The developer of Snappier Server did **not** make it, does **not** know about it, will **not** support it, and must
->   **not** be contacted about it.
-> - It is the **maintainer's own creation**. It exists only in this Docker image, and it was made for his own recordings.
->   It is not a feature of Snappier Server and it is not meant to become one.
-> - It comes with **no support and no warranty**. Your mileage may vary. A recording it handles badly is your loss,
->   and nobody is going to fix it for you. Issues, questions and requests about it are not accepted.
+> - This helper exists in this Docker image only. It is **not supported by Snappy Code**, the development team
+>   behind Snappier IPTV and Snappier Server. Do not contact them for stitcher support.
+> - Missing footage from a server restart or connection loss **cannot be restored**. Joined recordings can have
+>   gaps and jumps where that footage is missing.
+> - Its checks **cannot guarantee a usable result**. Recordings may be corrupted or lost. Keep backups before enabling it.
+> - It comes with **no support and no warranty**. Issues, questions and requests about it are not accepted.
 > - It is **off by default**. Turning it on is entirely **at your own risk**.
 > - It **deletes files** in your Recordings folder (the pieces, once the joined file has passed its checks). Keep a backup
 >   of anything you cannot lose.
