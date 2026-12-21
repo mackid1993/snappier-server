@@ -1604,12 +1604,17 @@ container then prints a clearly marked block saying the stitcher is on.
 4. The joined file is built beside the originals and **checked before anything is deleted**: its video packets must equal the
    plan packet for packet, it must have the same streams, its audio must span its video without a hole or a repeat at the joins,
    and the joins and both ends must decode.
+   Then FFmpeg plays 10 seconds on each side of **every join** and samples of the rest. If playback
+   stops, pictures are missing, or a join has clearly more decoding errors than the pieces had there, nothing is deleted.
 5. Only then does it take the recording's own name, and the other pieces, their commercial marks and their metadata are deleted.
    Comskip then runs on the new file, if commercial detection is on in the dashboard.
 
 **What it leaves alone, with the reason in the log.** A recording that is still scheduled or running, and one with any file
 written in the last 15 minutes. Pieces whose video or audio format differs from the others. Pieces it cannot put in order with
-certainty. Anything that fails the check. If the free space is too small, it does nothing. The stitcher never changes a recording
+certainty. Overlaps that do not match exactly, and any piece that holds something the joined file would not have, or would have
+twice. Anything that fails the check. If the free space is too small, it does nothing. When it cannot join a recording reliably,
+it leaves every file of that recording as it is. Pieces with a gap between them are joined only 6 hours after the last one was
+written, because Snappier Server may still fetch a complete copy. The stitcher never changes a recording
 unless the checked result exists.
 
 **Where to look.** `docker logs snappier-server` and `DATA_DIR/logs/stitch.log` show every scan, each recording with its plan,
