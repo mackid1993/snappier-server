@@ -8,13 +8,13 @@ on:
     # releases need no rebuild.
     - cron: '0 5 1 * *'
   # Manual builds from the Actions tab. Pushes never build. A manual build of
-  # any branch other than main builds and tests the image without publishing it.
+  # any branch other than main and stitch builds and tests the image without publishing it.
   workflow_dispatch:
 
 env:
   REGISTRY: ghcr.io
-  # Only main publishes.
-  PUBLISH: ${{ github.ref == 'refs/heads/main' }}
+  # Only main publishes (latest and a dated tag), and the stitch branch (the tag "stitch" only, for testing).
+  PUBLISH: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/stitch' }}
 
 permissions: {}
 
@@ -110,7 +110,7 @@ jobs:
 
   merge:
     needs: [prepare, build]
-    if: github.ref == 'refs/heads/main'
+    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/stitch'
     permissions:
       packages: write
     runs-on: ubuntu-latest
@@ -136,10 +136,13 @@ jobs:
         working-directory: /tmp/digests
         run: |
           IMAGE="${{ needs.prepare.outputs.image }}"
-          docker buildx imagetools create \
-            -t "${IMAGE}:latest" \
-            -t "${IMAGE}:${{ needs.prepare.outputs.version }}" \
-            $(printf "${IMAGE}@sha256:%s " *)
+          if [ "$GITHUB_REF" = refs/heads/main ]; then
+            TAGS="-t ${IMAGE}:latest -t ${IMAGE}:${{ needs.prepare.outputs.version }}"; SHOW=latest
+          else
+            TAGS="-t ${IMAGE}:stitch"; SHOW=stitch
+          fi
+          docker buildx imagetools create $TAGS $(printf "${IMAGE}@sha256:%s " *)
+          echo "SHOW=$SHOW" >> "$GITHUB_ENV"
 
       - name: Inspect
-        run: docker buildx imagetools inspect "${{ needs.prepare.outputs.image }}:latest"
+        run: docker buildx imagetools inspect "${{ needs.prepare.outputs.image }}:${SHOW}"
