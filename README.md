@@ -147,8 +147,9 @@ services:
       NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-void}" # Which NVIDIA GPU the container gets: all, or one GPU's UUID from nvidia-smi -L. Left alone it is void (no GPU)
       NVIDIA_DRIVER_CAPABILITIES: "${NVIDIA_DRIVER_CAPABILITIES:-compute,video,utility}" # Driver parts passed in. video is what NVENC and NVDEC need. Left alone it is compute,video,utility
       # ── EXPERIMENTAL: RECORDING STITCHER (OFF) ──────────────────────────────
-      # NOT PART OF SNAPPIER SERVER. NOT SUPPORTED BY ITS DEVELOPER, who did not make it, does not know about it and will not help with it.
-      # It exists only in this Docker image, is made by this image's maintainer, and is used entirely at your own risk. It deletes files.
+      # UNSUPPORTED. NOT PART OF SNAPPIER SERVER. NOT SUPPORTED BY ITS DEVELOPER, who did not make it, does not know about it and will not help with it.
+      # It is the maintainer's own creation, it exists only in this Docker image, and it was made for his own recordings. No support, no warranty,
+      # your mileage may vary, and you use it entirely at your own risk. Never contact the developer about it. It DELETES files.
       STITCH_RECORDINGS: "${STITCH_RECORDINGS:-false}" # Left alone it is false: nothing runs and no file is ever touched. true joins the pieces of a recording the server split (for example after a restart) into one file and DELETES the pieces. Read the README section first
       # Snappier's own settings (guide, recordings, commercial detection and so on) are made in its dashboard and saved in config.json, not here.
 
@@ -500,10 +501,12 @@ SNAPPIER_API_TOKEN=
 # PART 9: EXPERIMENTAL AND UNSUPPORTED: recording stitcher (optional, off)
 # #####################################################################################################
 
-# !!! NOT PART OF SNAPPIER SERVER. NOT SUPPORTED BY ITS DEVELOPER. !!!
+# !!! UNSUPPORTED EXPERIMENT. NOT PART OF SNAPPIER SERVER. NOT SUPPORTED BY ITS DEVELOPER. !!!
 # The developer of Snappier Server did not make this, does not know about it, will not support it and
-# must not be contacted about it. It is a design of this Docker image only, written by this image's
-# maintainer, and you use it entirely at your own risk. It is off unless you turn it on below.
+# must not be contacted about it. It is the maintainer's own creation, it exists only in this Docker
+# image, and it was made for his own recordings. It comes with no support and no warranty, your
+# mileage may vary, and you use it entirely at your own risk. It DELETES files. It is off unless you
+# turn it on below.
 
 
 # ----- STITCH_RECORDINGS -----------------------------------------------------------------------------
@@ -713,8 +716,9 @@ services:
       NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-void}" # Which NVIDIA GPU the container gets: all, or one GPU's UUID from nvidia-smi -L. Left alone it is void (no GPU)
       NVIDIA_DRIVER_CAPABILITIES: "${NVIDIA_DRIVER_CAPABILITIES:-compute,video,utility}" # Driver parts passed in. video is what NVENC and NVDEC need. Left alone it is compute,video,utility
       # ── EXPERIMENTAL: RECORDING STITCHER (OFF) ──────────────────────────────
-      # NOT PART OF SNAPPIER SERVER. NOT SUPPORTED BY ITS DEVELOPER, who did not make it, does not know about it and will not help with it.
-      # It exists only in this Docker image, is made by this image's maintainer, and is used entirely at your own risk. It deletes files.
+      # UNSUPPORTED. NOT PART OF SNAPPIER SERVER. NOT SUPPORTED BY ITS DEVELOPER, who did not make it, does not know about it and will not help with it.
+      # It is the maintainer's own creation, it exists only in this Docker image, and it was made for his own recordings. No support, no warranty,
+      # your mileage may vary, and you use it entirely at your own risk. Never contact the developer about it. It DELETES files.
       STITCH_RECORDINGS: "${STITCH_RECORDINGS:-false}" # Left alone it is false: nothing runs and no file is ever touched. true joins the pieces of a recording the server split (for example after a restart) into one file and DELETES the pieces. Read the README section first
       # Snappier's own settings (guide, recordings, commercial detection and so on) are made in its dashboard and saved in config.json, not here.
 
@@ -1246,10 +1250,12 @@ HTTPPROXY=off
 # PART 9: EXPERIMENTAL AND UNSUPPORTED: recording stitcher (optional, off)
 # #####################################################################################################
 
-# !!! NOT PART OF SNAPPIER SERVER. NOT SUPPORTED BY ITS DEVELOPER. !!!
+# !!! UNSUPPORTED EXPERIMENT. NOT PART OF SNAPPIER SERVER. NOT SUPPORTED BY ITS DEVELOPER. !!!
 # The developer of Snappier Server did not make this, does not know about it, will not support it and
-# must not be contacted about it. It is a design of this Docker image only, written by this image's
-# maintainer, and you use it entirely at your own risk. It is off unless you turn it on below.
+# must not be contacted about it. It is the maintainer's own creation, it exists only in this Docker
+# image, and it was made for his own recordings. It comes with no support and no warranty, your
+# mileage may vary, and you use it entirely at your own risk. It DELETES files. It is off unless you
+# turn it on below.
 
 
 # ----- STITCH_RECORDINGS -----------------------------------------------------------------------------
@@ -1533,11 +1539,17 @@ To also reset Snappier Server's settings, delete `data/config.json` before start
 ## Recording stitcher (experimental, unsupported)
 
 > [!CAUTION]
-> **This is not part of Snappier Server, and it is not supported by Snappy Code.** The developer of Snappier Server did not
-> make it, does not know about it, will not support it, and must not be contacted about it. It is an experiment of this Docker
-> image alone, written by this image's maintainer for his own recordings, and it is shared as is. It is **off by default**. If
-> you turn it on, you use it at your own risk, and it **deletes files** in your Recordings folder. Keep a backup of anything
-> you cannot lose.
+> **UNSUPPORTED EXPERIMENT. This is not part of Snappier Server, and it is not supported by Snappy Code.**
+>
+> - The developer of Snappier Server did **not** make it, does **not** know about it, will **not** support it, and must
+>   **not** be contacted about it.
+> - It is the **maintainer's own creation**. It exists only in this Docker image, and it was made for his own recordings.
+>   It is not a feature of Snappier Server and it is not meant to become one.
+> - It comes with **no support and no warranty**. Your mileage may vary. A recording it handles badly is your loss,
+>   and nobody is going to fix it for you. Issues, questions and requests about it are not accepted.
+> - It is **off by default**. Turning it on is entirely **at your own risk**.
+> - It **deletes files** in your Recordings folder (the pieces, once the joined file has passed its checks). Keep a backup
+>   of anything you cannot lose.
 
 **What it is for.** When Snappier Server restarts in the middle of a recording (an update, a reboot, a nightly backup that
 stops containers), or loses its connection to your provider, the recording carries on in a new file: `Show.mkv`,
