@@ -18,9 +18,20 @@ env:
 
 permissions: {}
 
+# One run per branch at a time, so an older run can never move a tag after a newer one.
+concurrency:
+  group: docker-build-${{ github.ref }}
+  cancel-in-progress: false
+
+# Named explicitly, bash also stops at a failure inside a pipe.
+defaults:
+  run:
+    shell: bash
+
 jobs:
   prepare:
     runs-on: ubuntu-latest
+    timeout-minutes: 5
     outputs:
       version: ${{ steps.v.outputs.version }}
       build_date: ${{ steps.v.outputs.build_date }}
@@ -55,6 +66,7 @@ jobs:
             runner: ubuntu-26.04-arm
             arch: arm64
     runs-on: ${{ matrix.runner }}
+    timeout-minutes: 120
     steps:
       - name: Checkout repository
         uses: actions/checkout@v7
@@ -95,32 +107,36 @@ jobs:
 
       # Nothing is tagged until this passes on both architectures: the image has only a digest so far, and the
       # merge job, which moves "latest", needs this job. A failed run leaves "latest" as it was.
+      # "exec" lets a time limit or a canceled run reach the script itself, which then prints the logs and cleans up.
       - name: Smoke test (start Snappier Server, stable and beta, and record)
-        timeout-minutes: 15
-        run: bash .github/scripts/smoke.sh "${{ env.PUBLISH == 'true' && format('{0}@{1}', needs.prepare.outputs.image, steps.build.outputs.digest) || 'snappier-smoke:local' }}"
+        timeout-minutes: 30
+        run: exec bash .github/scripts/smoke.sh "${{ env.PUBLISH == 'true' && format('{0}@{1}', needs.prepare.outputs.image, steps.build.outputs.digest) || 'snappier-smoke:local' }}"
 
+      # One file per architecture, named after it, with the digest that was just tested.
       - name: Export digest
         if: env.PUBLISH == 'true'
         run: |
           mkdir -p /tmp/digests
-          d="${{ steps.build.outputs.digest }}"
-          touch "/tmp/digests/${d#sha256:}"
+          echo "${{ steps.build.outputs.digest }}" > "/tmp/digests/${{ matrix.arch }}"
 
       - name: Upload digest
         if: env.PUBLISH == 'true'
         uses: actions/upload-artifact@v7
         with:
           name: digest-${{ matrix.arch }}
-          path: /tmp/digests/*
+          path: /tmp/digests/${{ matrix.arch }}
           if-no-files-found: error
+          overwrite: true
           retention-days: 1
 
   merge:
     needs: [prepare, build]
-    if: github.ref == 'refs/heads/main' || github.ref == 'refs/heads/stitch'
+    # Only after the build and the smoke test have passed on both architectures.
+    if: needs.build.result == 'success' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/stitch')
     permissions:
       packages: write
     runs-on: ubuntu-latest
+    timeout-minutes: 15
     steps:
       - name: Download digests
         uses: actions/download-artifact@v8
@@ -139,17 +155,28 @@ jobs:
           username: ${{ github.actor }}
           password: ${{ secrets.GITHUB_TOKEN }}
 
+      # Stops before any tag moves unless there is a tested digest for amd64 and one for arm64.
       - name: Create and push multi-arch manifest
         working-directory: /tmp/digests
         run: |
           IMAGE="${{ needs.prepare.outputs.image }}"
-          if [ "$GITHUB_REF" = refs/heads/main ]; then
-            TAGS="-t ${IMAGE}:latest -t ${IMAGE}:${{ needs.prepare.outputs.version }}"; SHOW=latest
+          SOURCES=()
+          for arch in amd64 arm64; do
+            digest="$(cat "$arch")"
+            [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]] || { echo "No tested digest for $arch"; exit 1; }
+            SOURCES+=("${IMAGE}@${digest}")
+          done
+          platforms="$(docker buildx imagetools create --dry-run "${SOURCES[@]}" | jq -r '[.manifests[].platform | .os + "/" + .architecture] | sort | join(" ")')"
+          [[ "$platforms" == "linux/amd64 linux/arm64" ]] || { echo "The image would hold: ${platforms:-nothing}"; exit 1; }
+          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
+            TAGS=(latest "${{ needs.prepare.outputs.version }}")
           else
-            TAGS="-t ${IMAGE}:stitch"; SHOW=stitch
+            TAGS=(stitch)
           fi
-          docker buildx imagetools create $TAGS $(printf "${IMAGE}@sha256:%s " *)
-          echo "SHOW=$SHOW" >> "$GITHUB_ENV"
-
-      - name: Inspect
-        run: docker buildx imagetools inspect "${{ needs.prepare.outputs.image }}:${SHOW}"
+          docker buildx imagetools create "${TAGS[@]/#/--tag=${IMAGE}:}" "${SOURCES[@]}"
+          # Read every tag back: it must hold exactly the two tested images.
+          for tag in "${TAGS[@]}"; do
+            docker buildx imagetools inspect "${IMAGE}:${tag}"
+            published="$(docker buildx imagetools inspect --raw "${IMAGE}:${tag}" | jq -r '.manifests[].digest' | sort)"
+            [[ "$published" == "$(sort amd64 arm64)" ]] || { echo "${tag} does not hold the tested images"; exit 1; }
+          done
