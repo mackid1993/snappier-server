@@ -48,7 +48,7 @@ c=$(ff amd -i in.mkv -vf scale=1280:720 -c:v libx265 out.mkv)
 has "$c" "-vf scale=1280:720,format=nv12,hwupload" "amd with -vf"; has "$c" "-c:v hevc_vaapi" "amd hevc"
 
 c=$(ff none -reconnect 1 -timeout 10000000 -i http://127.0.0.1:9/x.ts -c copy out.ts)
-has "$c" "-reconnect 1 -timeout 10000000 -i http://127.0.0.1:9/x.ts -c copy -f mpegts pipe:1" "server's network options passed as they are"
+has "$c" "-reconnect 1 -timeout 10000000 -i http://127.0.0.1:9/x.ts -c copy out.ts" "server's network options passed as they are"
 hasnt "$c" "-reconnect_on_http_error" "no retrying added on HTTP errors"; hasnt "$c" "-rw_timeout" "no timeouts added"
 
 # (The stand-in writes no output, so every remux attempt fails and the last one, C, shows.)
