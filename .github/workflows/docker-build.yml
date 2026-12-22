@@ -92,6 +92,13 @@ jobs:
           provenance: false
           sbom: false
 
+      # Nothing is tagged until this passes on both architectures: the image has only a digest so far, and the
+      # merge job, which moves "latest", needs this job. A failed run leaves "latest" as it was.
+      - name: Smoke test (start Snappier Server, stable and beta, and record)
+        if: env.PUBLISH == 'true'
+        timeout-minutes: 15
+        run: bash .github/scripts/smoke.sh "${{ needs.prepare.outputs.image }}@${{ steps.build.outputs.digest }}"
+
       - name: Export digest
         if: env.PUBLISH == 'true'
         run: |
