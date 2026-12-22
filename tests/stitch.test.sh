@@ -612,7 +612,8 @@ before="$(sums "$W/badquiet")"; STITCH_MIN_QUIET=15m run "$W/badquiet"
 # Overlaps that do not match cleanly: the whole recording stays exactly as it is, in every later scan too.
 hole(){ # hole SRC FROM HOLE-FROM HOLE-TO TO OUTBASE : like cut, without the bytes in the hole
   rawcut "$1" "$2" "$3" "$6.a"; rawcut "$1" "$4" "$5" "$6.b"; cat "$6.a" "$6.b" > "$6.c"
-  "$FFMPEG" -nostdin -v error -y -f mpegts -i "$6.c" -map 0 -c copy "$6.mkv" </dev/null 2>/dev/null || fail "could not convert a piece with a hole"
+  # the filter as the image's FFmpeg wrapper uses it: without it a cut AAC packet stops the conversion
+  "$FFMPEG" -nostdin -v error -y -f mpegts -i "$6.c" -map 0 -c copy -bsf:a aac_adtstoasc "$6.mkv" </dev/null || fail "could not convert a piece with a hole: $6"
   rm -f "$6.a" "$6.b" "$6.c"
 }
 untouched(){ # untouched NAME LOG-TEXT
@@ -731,8 +732,15 @@ SH
 chmod +x "$W/cp-appears/cp"
 STITCH_TEST_APPEARS="$W/appears/$BASE.mkv" PATH="$W/cp-appears:$PATH" run "$W/appears"
 [[ "$(cat "$W/appears/$BASE.mkv")" == mine && -e "$W/appears/$BASE.part2.mkv" && -e "$W/appears/$BASE.part3.mkv" ]] || fail "appears: a file was overwritten: $(cat "$W/log")"
-# keyframes 8 s apart, a piece that starts between them: several seconds of sound before the first picture
-scen latekey "105_700_-_longgop" "300_1000_.part2_longgop"
+# a piece that starts between keyframes: 2.5 s of sound before the first picture (the place is looked up, because
+# the encoder's output, and with it every byte position, differs between processors)
+scen latekey "300_1000_.part2_longgop"; meta latekey "" 0
+from="$("$STITCH_FFPROBE" -v error -select_streams v:0 -show_entries packet=pts_time,pos,flags -of compact=p=0 "$W/longgop.ts" </dev/null | awk -F'|' '
+  { split($1, t, "="); split($2, p, "="); time[NR] = t[2]; pos[NR] = p[2]; if (!key && NR > 1 && $3 ~ /K/) key = t[2] }
+  END { for (i = 1; i <= NR; i++) if (time[i] >= key - 2.5) { print int(pos[i] / 188); exit } }')"
+[[ "$from" =~ ^[0-9]+$ ]] || fail "latekey: no keyframe found"
+dd if="$W/longgop.ts" of="$W/latekey.ts" bs=188 skip="$from" count=$(( $(stat -c %s "$W/longgop.ts") / 188 * 7 / 10 - from )) 2>/dev/null
+"$FFMPEG" -nostdin -v error -y -i "$W/latekey.ts" -map 0 -c copy "$W/latekey/$BASE.mkv" </dev/null 2>/dev/null || fail "latekey: could not convert the piece"
 run "$W/latekey"; [[ ! -e "$W/latekey/$BASE.part2.mkv" ]] || fail "latekey: not joined: $(cat "$W/log")"
 # MPEG-2 video
 "$FFMPEG" -nostdin -v error -y -f lavfi -i "testsrc2=size=320x240:rate=30000/1001,noise=alls=25:allf=t:all_seed=8" -f lavfi -i "anoisesrc=r=48000:seed=8:a=0.3" \
