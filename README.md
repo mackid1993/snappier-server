@@ -1824,6 +1824,9 @@ repository. Third-party software in the image (FFmpeg, Comskip and Debian packag
 This image grew out of [RyDizz214's snappier-server-docker](https://github.com/RyDizz214/snappier-server-docker), the
 first Docker packaging of Snappier Server. Thank you to RyDizz214 for getting it started.
 
-Thanks also to [FFmpeg](https://ffmpeg.org), [BtbN](https://github.com/BtbN/FFmpeg-Builds) for the FFmpeg builds,
-[Comskip](https://github.com/erikkaashoek/Comskip) by Erik Kaashoek, and [gluetun](https://github.com/qdm12/gluetun)
-by Quentin McGaw.
+Thank you to [BtbN](https://github.com/BtbN), who builds and publishes the FFmpeg packages in this image at
+[BtbN/FFmpeg-Builds](https://github.com/BtbN/FFmpeg-Builds). New builds appear there every day, for Intel/AMD and ARM64,
+with checksums. They are the reason this image can ship a current FFmpeg without compiling it.
+
+Thanks also to [FFmpeg](https://ffmpeg.org), [Comskip](https://github.com/erikkaashoek/Comskip) by Erik Kaashoek, and
+[gluetun](https://github.com/qdm12/gluetun) by Quentin McGaw.

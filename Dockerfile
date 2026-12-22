@@ -173,8 +173,8 @@ RUN bash /tmp/tests/comskip-wrapper.test.sh /usr/local/bin/comskip \
 # COMSKIP_THREADS is the number of threads each Comskip run uses (0 leaves it
 # to Comskip); set it in .env to change it.
 # SNAPPIER_RECORDING_SILENCE_SECONDS is Snappier Server's own setting: how long a
-# recording may receive nothing before the server continues it in a new part. The
-# IPTV providers differ, and many normally pause for 10 to 20 seconds; 30 covers them.
+# recording may receive nothing before the server continues it in a new part. IPTV
+# providers differ, and many normally pause for 10 to 20 seconds; 30 covers them.
 # SSL_CERT_FILE names Debian's certificate bundle, so FFmpeg's built-in OpenSSL finds
 # it even if a build looks for certificates in a folder this image does not have.
 ENV PUID=1000 \
