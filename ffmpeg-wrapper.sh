@@ -667,46 +667,6 @@ run_remux(){
   return "$REMUX_RC"
 }
 
-# -------- Live recordings: pauses of the provider --------
-# Some providers send live video in lumps with up to 20 seconds between them. Snappier Server takes a
-# recording whose file has not grown for 10 seconds for a dropped source and goes on in a new part, so such
-# a channel ended up in dozens of parts. While FFmpeg writes nothing, this adds an empty MPEG-TS packet
-# (the standard's own filler, which players and FFmpeg skip) every LIVE_PAUSE_TICK seconds, for up to
-# LIVE_PAUSE_MAX seconds. A source that is really gone is therefore still noticed, that much later.
-LIVE_PAUSE_TICK=3
-LIVE_PAUSE_MAX=30
-
-# True for "one http(s) input, copied into one local .ts file" as the server starts a live recording.
-is_live_recording(){
-  local n=${#ARGS[@]} i inputs=0 copy=0 out
-  (( n > 4 )) || return 1
-  for ((i = 0; i < n - 1; i++)); do
-    case "${ARGS[i]}" in
-      -i) inputs=$((inputs + 1)); [[ "${ARGS[i+1]}" == http://* || "${ARGS[i+1]}" == https://* ]] || return 1 ;;
-      -c|-codec) [[ "${ARGS[i+1]}" == copy ]] && copy=1 ;;
-      -f|-n|-t|-to|-fs) return 1 ;;
-    esac
-  done
-  out="${ARGS[n-1]#file:}"
-  [[ $inputs -eq 1 && $copy -eq 1 && "${out,,}" == *.ts && "$out" != *://* && "$out" != -* ]]
-}
-
-# Runs beside FFmpeg (process $2) until it has ended.
-keep_growing(){
-  local out="$1" pid="$2" size last=-1 quiet=0
-  trap - EXIT
-  while sleep "$LIVE_PAUSE_TICK"; do
-    [[ -e "/proc/$pid" && -e "$out" ]] || return 0
-    size="$(stat -c %s -- "$out" 2>/dev/null)" || return 0
-    if [[ "$size" != "$last" ]]; then quiet=0; last="$size"; continue; fi
-    # Only after the first video, and only between whole packets.
-    (( size > 0 && size % 188 == 0 && quiet < LIVE_PAUSE_MAX )) || continue
-    quiet=$((quiet + LIVE_PAUSE_TICK))
-    { printf '\x47\x1f\xff\x10'; printf '\xff%.0s' {1..184}; } | dd bs=188 count=1 iflag=fullblock oflag=append conv=notrunc of="$out" status=none 2>/dev/null
-    last=$((size + 188))
-  done
-}
-
 main(){
   local a list rc=0
   ARGS=("$@")
@@ -726,17 +686,6 @@ main(){
   if is_remux; then
     run_remux || rc=$?
     exit "$rc"
-  fi
-
-  # A recording of a live channel is written through standard output opened for appending, so that
-  # keep_growing can add to it during a pause. FFmpeg still replaces this shell and gets its signals.
-  if is_live_recording; then
-    local out="${ARGS[-1]#file:}"
-    log "Live recording: $FFMPEG_REAL $(quote_args "${ARGS[@]}")"
-    if : > "$out"; then
-      keep_growing "$out" "$$" </dev/null >/dev/null 2>&1 &
-      exec "$FFMPEG_REAL" "${ARGS[@]:0:${#ARGS[@]}-1}" -f mpegts pipe:1 >> "$out"
-    fi
   fi
 
   log "Running: $FFMPEG_REAL $(quote_args "${ARGS[@]}")"

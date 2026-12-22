@@ -574,24 +574,20 @@ else
   echo "remux test: flock not installed here, concurrent rotation check skipped" >&2
 fi
 
-# A live recording: the wrapper keeps the file growing while the provider pauses, or Snappier Server starts a
-# new part after 10 s. FFmpeg still replaces the wrapper (same process id), and only whole empty packets are added.
+# A live recording: FFmpeg gets the server's command exactly as given, in the wrapper's own process.
 cat > "$W/fake-live" <<'EOF'
 #!/bin/bash
 [[ "${1:-}" == -hide_banner ]] && exit 0
-echo "$$" > "$FAKE_DIR/live.pid"; echo "$*" > "$FAKE_DIR/live.args"
-packets(){ for _ in 1 2 3 4 5; do printf '\x47\x01\x00\x10'; head -c 184 /dev/zero; done; }
-packets; sleep 8; packets
+echo "$$" > "$FAKE_DIR/live.pid"; printf '%s\n' "$@" > "$FAKE_DIR/live.args"
 EOF
-chmod +x "$W/fake-live"; LIVE="$W/rec/live.part2.ts"; echo old > "$LIVE"
-env "${ENV[@]}" FFMPEG_REAL="$W/fake-live" LOG_FILE="$W/log" bash "$FFW" -y -loglevel repeat+info -timeout 30000000 \
-  -i http://127.0.0.1:1/x -c copy -max_muxing_queue_size 1024 -flush_packets 1 "$LIVE" >/dev/null 2>&1 &
-live=$!; sleep 7; during=$(stat -c %s "$LIVE"); wait "$live"; sleep 4; size=$(stat -c %s "$LIVE")
+chmod +x "$W/fake-live"
+live_args=(-y -ignore_unknown -loglevel repeat+info -user_agent "VLC/3.5.0 LibVLC/3.0.18" -reconnect 1 -reconnect_at_eof 1
+  -reconnect_streamed 1 -reconnect_delay_max 5 -multiple_requests 1 -timeout 30000000 -analyzeduration 10000000
+  -probesize 10000000 -fflags +discardcorrupt+genpts -i http://127.0.0.1:1/x -c copy -max_muxing_queue_size 1024
+  -flush_packets 1 "$W/rec/live.part2.ts")
+env "${ENV[@]}" FFMPEG_REAL="$W/fake-live" LOG_FILE="$W/log" bash "$FFW" "${live_args[@]}" >/dev/null 2>&1 &
+live=$!; wait "$live"
 [[ "$(cat "$W/live.pid")" == "$live" ]] || fail "live recording: FFmpeg did not replace the wrapper"
-[[ "$(cat "$W/live.args")" == *"-flush_packets 1 -f mpegts pipe:1" ]] || fail "live recording: arguments $(cat "$W/live.args")"
-(( during > 940 && during % 188 == 0 )) || fail "live recording: the file did not grow during a pause ($during bytes)"
-fillers=$(( size / 188 - 10 ))
-(( size % 188 == 0 && fillers >= 1 && fillers <= 3 )) || fail "live recording: $size bytes, expected 10 packets and 1 to 3 empty ones"
-[[ "$(od -An -v -tx1 -w188 "$LIVE" | grep -c '^ 47 1f ff 10 ff')" == "$fillers" && "$(od -An -v -tx1 -w188 "$LIVE" | grep -c '^ 47 01 00 10 00')" == 10 ]] || fail "live recording: packets damaged"
+[[ "$(cat "$W/live.args")" == "$(printf '%s\n' "${live_args[@]}")" ]] || fail "live recording: the command was changed: $(tr '\n' ' ' < "$W/live.args")"
 
 echo "remux test passed: temporary output renamed only after a check, existing .mkv never touched, -n, usable-streams copy then re-encode fallback, the input's video and audio kept, C's exit code, space check (statfs, time-limited, after leftovers), no TMPDIR needed, strict remux detection, exec pass-through, libfdk_aac mapping, seven stop signals, stop during ffprobe, SIGKILL and leftovers, stop-restart race, stop after the rename, time limit, data streams, credential masking, sourcing, logging and rotation"

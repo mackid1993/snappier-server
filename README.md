@@ -62,8 +62,6 @@ TV guide. This image runs it in Docker on `amd64` and `arm64`.
   If that fails, it runs once more with the audio re-encoded to AAC and every other stream copied, keeping audio and
   video in sync. Free disk space is checked against the recording's size before starting, and half-written files are
   removed. Provider logins in the command lines are masked in `logs/ffmpeg_wrapper.log`.
-- **Live recordings stay in one file through pauses.** Some providers send live video in lumps with more than 10 seconds
-  between them, which split a recording into dozens of parts. The FFmpeg wrapper bridges pauses of up to 30 seconds.
 - **Not root.** The server runs as `PUID`:`PGID` (default `1000`:`1000`). At every start, ownership in the data folder
   is checked and fixed, then a write test runs. The user joins the group that owns `/dev/dri`.
 - **Closed by default.** The port is published only on `127.0.0.1` until you set `HOST_IP`. This matters because
