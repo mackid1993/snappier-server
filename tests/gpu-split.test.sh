@@ -18,12 +18,15 @@ fail() { echo "gpu-split test FAILED: $*" >&2; exit 1; }
 
 printf '#!/bin/bash\necho "$*" > "%s/call"\n' "$WORK" > "$WORK/fake"
 chmod +x "$WORK/fake"
+# A remux starts only once ffprobe has described its input.
+printf '#!/bin/bash\necho 0,h264,video\n' > "$WORK/fake-probe"
+chmod +x "$WORK/fake-probe"
 
 ff() {  # vendor, ffmpeg args...  -> prints the command the wrapper ran
   local v="$1"; shift
   : > "$WORK/call"
   SNAPPIER_GPU="$v" SNAPPIER_GPU_NODE=/dev/dri/renderD128 SNAPPIER_QSV_OK="${QSV_OK:-1}" SNAPPIER_ENC_OK="${ENC_OK:-1}" bash -c \
-    'source "$1"; set +e; FFMPEG_REAL="$2"; LOG_FILE="$3/log"; shift 3; main "$@"' \
+    'source "$1"; set +e; FFMPEG_REAL="$2"; FFPROBE="$3/fake-probe"; LOG_FILE="$3/log"; shift 3; main "$@"' \
     _ "$FFW" "$WORK/fake" "$WORK" "$@" > /dev/null 2>&1
   cat "$WORK/call"
 }

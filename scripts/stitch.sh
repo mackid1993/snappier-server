@@ -663,7 +663,7 @@ label(){ if (( MN[$1] == CATCHUP_N )); then echo "catch-up"; else echo "part ${M
 active_remux_reason(){ # final .mkv path -> message if its server wrapper remux is still active
   local final=$1 dir name prefix f leaf pid mtime now
   dir="${final%/*}"; name="${final##*/}"; prefix=".$name.ffmpeg-wrapper-"; now="$(date +%s)"
-  for f in "$dir"/.*.ffmpeg-wrapper-*.mkv; do
+  for f in "$dir"/.*.ffmpeg-wrapper-*.mkv "$dir"/.ffmpeg-wrapper/.*.ffmpeg-wrapper-*.mkv; do
     [[ -f "$f" ]] || continue
     leaf="${f##*/}"
     [[ "$leaf" == "$prefix"*.mkv ]] || continue

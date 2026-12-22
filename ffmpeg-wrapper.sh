@@ -244,7 +244,8 @@ encoders_work(){
       [[ "$SNAPPIER_ENC_OK" == 1 ]] || return 1; continue
     fi
     cache="/tmp/snappier-enc-${kind}-${codec}"
-    if [[ ! -s "$cache" ]]; then
+    # A failure is tried again after 10 minutes: the GPU may only have been busy.
+    if [[ ! -s "$cache" || ( "$(cat "$cache" 2>/dev/null)" != 1 && -n "$(find "$cache" -mmin +10 2>/dev/null)" ) ]]; then
       node="$(gpu_node)"
       local -a hw=() vf=(-vf format=nv12)
       case "$kind" in
@@ -265,19 +266,26 @@ encoders_work(){
 }
 
 # -------- Remux of a finished recording (.ts to .mkv) --------
-# Every attempt writes ".<name>.ffmpeg-wrapper-<pid>.mkv" in the .mkv's folder (hidden and
-# unique to this run). Only when FFmpeg exits 0 AND ffprobe finds a stream, a duration
-# above 0 and the input's kinds of stream (video, audio) in it is it renamed over the .mkv
-# (atomic within one folder). On a failure or a stop only this run's temporary file is
-# deleted, so an existing .mkv survives, two runs cannot delete each other's work, and a
-# killed run leaves at most its temporary file, which the next remux of that .mkv removes.
+# Every attempt writes "<folder>/.ffmpeg-wrapper/.<name>.ffmpeg-wrapper-<pid>.mkv" (unique to
+# this run, and in a folder of its own, so that it is not taken for a recording). It is renamed
+# over the .mkv (atomic within one folder) only when FFmpeg exits 0 AND the file is proven whole:
+# ffprobe finds a stream, a duration above 0 and the input's kinds of stream (video, audio); the
+# .ts can be read to its end; the .mkv holds its video packets and as much audible sound; and
+# the .mkv is on the disk. An exit 0 means that the .ts is no longer needed, so whatever cannot
+# be checked counts as a failure. On a failure or a stop only this run's temporary file is
+# deleted, so an existing .mkv survives and two runs cannot delete each other's work. A killed
+# run leaves at most its temporary file, which the next remux in that folder removes.
+# Runs for one .mkv can overlap or follow each other, for example after a recording is stopped
+# early. They wait for each other, and one that finds the work done reports success.
 
 # Attempts B and C. -dn: Matroska cannot hold data streams (SCTE-35, ID3), and FFmpeg
 # refuses the whole copy if one is mapped. The larger queue avoids "Too many packets
 # buffered" on streams that start far apart.
 REMUX_OUTPUT_OPTS=(-dn -max_muxing_queue_size 4096)
-REMUX_TIMEOUT=1800          # seconds per FFmpeg attempt
-REMUX_PROBE_TIMEOUT=20      # seconds per ffprobe call
+REMUX_TIMEOUT=1800          # seconds per FFmpeg attempt or full read; more for a large file on a slow disk
+REMUX_SLOWEST=2000000       # bytes a second that are still waited for
+REMUX_PROBE_TIMEOUT=20      # seconds for ffprobe to describe the output
+REMUX_INPUT_TIMEOUT=120     # the same for the input, whose disk may have to spin up first
 REMUX_STAT_TIMEOUT=10       # seconds per file size / free space query
 REMUX_KILL_AFTER=10         # seconds a helper gets to stop after a TERM before it is killed
 REMUX_LOG_LINES=100         # lines of each attempt's FFmpeg output kept in LOG_FILE
@@ -301,6 +309,10 @@ CHILD_RC=0                  # exit code of the last helper
 CAPTURED=""                 # standard output of the last capture
 _remux_dir=""
 _remux_in_types=""          # the input's streams, "codec,kind" per line, once probed
+_remux_in_packets=""        # the input's video packets, once counted
+_remux_in_sound=""          # the length of the input's decoded sound, once measured
+_remux_full=0               # 1 when the disk was full
+_remux_unreadable=0         # 1 when the input could not be read to its end
 _remux_tmp=""               # this run's temporary output while it may exist
 _remux_priv=""              # private folder for FFmpeg's output (log only)
 _remux_child=""             # process id of the running helper
@@ -429,15 +441,20 @@ remux_exit_if_stopped(){
 
 # Fills the caller's array "server" with the server's arguments without its output, for
 # attempt $1. A: unchanged. B and C: "-map N" (every stream of input N) becomes "-map N:u"
-# (only usable streams), or every input's usable streams when no -map was given; "-c copy"
-# is limited to video and audio, so FFmpeg picks its Matroska default for subtitles, and a
-# subtitle copy option goes. C also leaves out the audio copy, as the audio is re-encoded.
+# (only usable streams), or every input's usable streams when no -map was given; FFmpeg looks
+# further into the first input; "-c copy" is limited to video and audio, so FFmpeg picks its
+# Matroska default for subtitles, and a subtitle copy option goes. C also leaves out the audio
+# copy, as the audio is re-encoded.
 remux_server_args(){
   local n=$(( ${#ARGS[@]} - 1 )) i a next inputs=0 maps=0
   server=()
   for ((i = 0; i < n; i++)); do
     a="${ARGS[i]}"; next="${ARGS[i+1]}"
-    [[ "$a" == -i ]] && inputs=$((inputs + 1))
+    if [[ "$a" == -i ]]; then
+      # Sound that starts seconds after the picture is only recognized with a longer look.
+      [[ "$1" == A || $inputs -gt 0 ]] || server+=(-analyzeduration 30000000 -probesize 50000000)
+      inputs=$((inputs + 1))
+    fi
     [[ "$a" == -map ]] && maps=1
     if [[ "$1" != A && $((i + 1)) -lt $n ]]; then
       if [[ "$a" == -map && "$next" =~ ^[0-9]+$ ]]; then
@@ -456,6 +473,73 @@ remux_server_args(){
   if [[ "$1" != A && $maps -eq 0 ]]; then
     for ((i = 0; i < inputs; i++)); do server+=(-map "$i:u"); done
   fi
+}
+
+# Reads file $1 to its end and sets COUNTED to its number of video packets (0: no video).
+# Fails when the file cannot be read to its end, which FFmpeg and ffprobe do not report: both
+# stop at a read error and exit 0. Of several video streams the smallest count is taken,
+# without those that hardly have packets, since FFmpeg picks one of them.
+COUNTED=0
+remux_count(){
+  # shellcheck disable=SC2016 # expanded by the inner bash
+  capture "$REMUX_TIMEOUT" bash -c 'set -o pipefail; cat -- "$1" | "$2" -v error -select_streams v -count_packets \
+    -show_entries stream=index,nb_read_packets -of csv=p=0 pipe:0' _ "$1" "$FFPROBE" || return 1
+  COUNTED="$(awk -F, '$2 ~ /^[0-9]+$/ { n[$1] = $2 + 0; if (n[$1] > max) max = n[$1] }
+    END { min = max; for (i in n) if (n[i] >= max / 10 && n[i] < min) min = n[i]; print min + 0 }' <<< "$CAPTURED")"
+}
+
+# Decodes the sound of file $1 and sets COUNTED to its length in bytes of 8 kHz mono (8000 a
+# second). A copied .mkv can hold every packet and still go silent: it keeps the first AAC
+# layout only, so after a channel changes from stereo to 5.1 nothing decodes any more.
+remux_sound(){
+  # shellcheck disable=SC2016 # expanded by the inner bash
+  capture "$REMUX_TIMEOUT" bash -c '"$2" -nostdin -v quiet -i "file:$1" -vn -sn -dn -ac 1 -ar 8000 -f u8 pipe:1 | wc -c' _ "$1" "$FFMPEG_REAL" || return 1
+  COUNTED="${CAPTURED//[[:space:]]/}"
+  [[ "$COUNTED" =~ ^[0-9]+$ ]]
+}
+
+# True when the output $_remux_tmp holds the whole input and is on the disk. A copy may lack
+# the pictures before the first keyframe and a few damaged ones: 300 packets and 0.1% are
+# allowed, but never more than half. Of the sound, a tenth may differ (damaged packets).
+remux_whole(){
+  local allowed packets=0
+  if [[ -z "$_remux_in_packets" ]]; then
+    if ! remux_count "$REMUX_INPUT"; then
+      [[ -n "$_remux_stop" ]] || _remux_unreadable=1
+      log "Check failed: $REMUX_INPUT could not be read to its end"
+      return 1
+    fi
+    _remux_in_packets="$COUNTED"
+  fi
+  if [[ "$_remux_in_packets" -gt 0 ]]; then
+    remux_count "$_remux_tmp" || { log "Check failed: the output could not be read to its end"; return 1; }
+    allowed=$(( 300 + _remux_in_packets / 1000 ))
+    (( allowed <= _remux_in_packets / 2 )) || allowed=$(( _remux_in_packets / 2 ))
+    if (( COUNTED < _remux_in_packets - allowed )); then
+      log "Check failed: the output holds $COUNTED of the input's $_remux_in_packets video packets"
+      return 1
+    fi
+    packets=$COUNTED
+  fi
+  if [[ "$_remux_in_types" == *,audio$'\n'* ]]; then
+    if [[ -z "$_remux_in_sound" ]]; then
+      remux_sound "$REMUX_INPUT" || { log "Check failed: the input's sound could not be measured"; return 1; }
+      _remux_in_sound="$COUNTED"
+    fi
+    remux_sound "$_remux_tmp" || { log "Check failed: the output's sound could not be measured"; return 1; }
+    if (( COUNTED < _remux_in_sound - _remux_in_sound / 10 )); then
+      log "Check failed: the output plays $((COUNTED / 8000)) s of the input's $((_remux_in_sound / 8000)) s of sound"
+      return 1
+    fi
+  fi
+  # A full or failing disk may only show when the data is written out. Some network file
+  # systems do not know this request; that is not an error.
+  # shellcheck disable=SC2016 # expanded by the inner bash
+  if ! capture "$REMUX_TIMEOUT" bash -c 'e="$(LC_ALL=C sync -- "$1" 2>&1)" || [[ "$e" == *"Invalid argument"* || "$e" == *"not supported"* ]]' _ "$_remux_tmp"; then
+    log "Check failed: the output could not be written to the disk"
+    return 1
+  fi
+  log "Check passed: $packets of $_remux_in_packets video packets, all of the sound, written to the disk"
 }
 
 # Runs one attempt: the real FFmpeg with the given arguments (output last), then the check
@@ -498,6 +582,7 @@ remux_attempt(){
     } 2>/dev/null
     rm -f -- "$block" 2>/dev/null
   fi
+  if [[ $REMUX_RC -ne 0 && "$out" != /dev/null ]] && grep -q 'No space left on device' -- "$out" 2>/dev/null; then _remux_full=1; fi
   [[ "$out" == /dev/null ]] || rm -f -- "$out"
 
   if [[ $REMUX_RC -eq 124 ]]; then
@@ -528,10 +613,13 @@ remux_attempt(){
       # A duration above 0: a plain decimal number with a non-zero digit in it.
       if [[ $streams -ge 1 && -z "$missing" && "$duration" =~ ^[0-9]*\.?[0-9]+$ && "$duration" =~ [1-9] ]]; then
         log "Check passed: $streams stream(s), ${duration}s"
-        remux_exit_if_stopped
-        return 0
+        if remux_whole; then
+          remux_exit_if_stopped
+          return 0
+        fi
+      else
+        log "Check failed: ffprobe found $streams stream(s), duration '${duration:-none}'${missing:+ and no$missing} in the output"
       fi
-      log "Check failed: ffprobe found $streams stream(s), duration '${duration:-none}'${missing:+ and no$missing} in the output"
     fi
   fi
   remux_exit_if_stopped
@@ -539,14 +627,20 @@ remux_attempt(){
   return 1
 }
 
+# True when another attempt is pointless because the input itself cannot be read.
+remux_give_up(){
+  [[ $_remux_unreadable -eq 1 ]] || return 1
+  log "Remux failed: the input is damaged or its disk does not answer; it is kept as it is"
+}
+
 # Renames the checked temporary file over the .mkv. With -n from the server an existing
 # .mkv is kept (mv -n; it may have appeared while the attempt ran) and this fails. Once
 # renamed, the result is final: a later stop does not remove it.
 remux_finalize(){
-  local how=-fT
+  local how=-fT rc=0
   [[ $REMUX_NO_OVERWRITE -eq 0 ]] || how=-nT
-  mv "$how" -- "$_remux_tmp" "$REMUX_OUTPUT" 2>/dev/null
-  if [[ -e "$_remux_tmp" ]]; then
+  mv "$how" -- "$_remux_tmp" "$REMUX_OUTPUT" 2>/dev/null || rc=$?
+  if [[ $rc -ne 0 || -e "$_remux_tmp" || ! -s "$REMUX_OUTPUT" ]]; then
     log "Could not rename $_remux_tmp to $REMUX_OUTPUT$([[ $REMUX_NO_OVERWRITE -eq 1 ]] && echo ' (it exists and -n was given)')"
     return 1
   fi
@@ -557,9 +651,9 @@ remux_finalize(){
 # there is not enough space or the result could not be put in place, otherwise the last
 # attempt's exit code. Called as "run_remux || rc=$?", so errexit is off in here.
 run_remux(){
-  local s f pid prefix size="" avail="" blocks bsize need rc=0 n=0
+  local s f pid lock prefix size="" avail="" blocks bsize need rc=0 n=0
   local rate="${REMUX_AUDIO_BITRATE:-${CATCHUP_AUDIO_BITRATE:-384k}}"
-  local -a server=() overwrite=(-y) bsf=()
+  local -a server=() overwrite=(-y) bsf=() teletext=()
   # From here on a stop signal is remembered and acted on at the next safe point, and every
   # exit removes this run's temporary file.
   for s in TERM INT HUP USR1 USR2 ALRM PIPE; do
@@ -569,7 +663,22 @@ run_remux(){
   trap remux_cleanup EXIT
   log "Remux started: $REMUX_INPUT -> $REMUX_OUTPUT"
   _remux_dir="$(dirname -- "$REMUX_OUTPUT")"
-  prefix="$_remux_dir/.$(basename -- "$REMUX_OUTPUT").ffmpeg-wrapper-"
+  name="$(basename -- "$REMUX_OUTPUT")"
+
+  # One run at a time for each .mkv. The lock goes with this process.
+  if { exec {lock}>> "/tmp/snappier-remux-$(printf '%s' "$REMUX_OUTPUT" | sha256sum | cut -c1-32).lock"; } 2>/dev/null; then
+    until flock -n "$lock"; do remux_exit_if_stopped; sleep 1; done
+    remux_exit_if_stopped
+  fi
+  if [[ -s "$REMUX_OUTPUT" && ( ! -e "$REMUX_INPUT" || "$REMUX_OUTPUT" -nt "$REMUX_INPUT" ) ]]; then
+    log "Remux not run: $REMUX_OUTPUT was already made from this recording"
+    return 0
+  fi
+
+  # A file name can have 255 bytes; a long one is replaced by its checksum in the temporary name.
+  if (( $(LC_ALL=C; printf '%s' "${#name}") > 200 )); then name="$(printf '%s' "$name" | sha256sum | cut -c1-32)"; fi
+  prefix="$_remux_dir/.ffmpeg-wrapper/.$name.ffmpeg-wrapper-"
+  mkdir -- "$_remux_dir/.ffmpeg-wrapper" 2>/dev/null || true
   _remux_priv="$(mktemp -d -t ffmpeg-wrapper.XXXXXX 2>/dev/null)"
 
   if [[ $REMUX_NO_OVERWRITE -eq 1 ]]; then
@@ -580,12 +689,12 @@ run_remux(){
     fi
   fi
 
-  # Leftovers of earlier runs go first, so their space counts as free in the check. A file
+  # Leftovers of earlier runs (also beside the .mkv, where older images put them) go first, so their space counts as free in the check. A file
   # is kept only while its run may still be going: its process exists (and is not this one)
   # and the file changed in the last 10 minutes (a running FFmpeg writes all the time; the
   # time covers a process id reused after a container restart).
-  for f in "$prefix"*.mkv; do
-    pid="${f#"$prefix"}"; pid="${pid%.mkv}"
+  for f in "$_remux_dir"/.ffmpeg-wrapper/.*.ffmpeg-wrapper-*.mkv "$_remux_dir/.$name.ffmpeg-wrapper-"*.mkv; do
+    pid="${f##*.ffmpeg-wrapper-}"; pid="${pid%.mkv}"
     [[ -f "$f" && "$pid" =~ ^[0-9]+$ ]] || continue
     if [[ "$pid" != "$$" && -e /proc/$pid ]] && (( $(stat -c %Y -- "$f" 2>/dev/null || echo 0) > EPOCHSECONDS - 600 )); then
       continue
@@ -606,6 +715,7 @@ run_remux(){
   elif [[ $rc -eq 124 || $rc -eq 137 ]]; then
     log "The folder $_remux_dir did not answer within ${REMUX_STAT_TIMEOUT}s"
   fi
+  if [[ "$size" =~ ^[0-9]+$ ]] && (( size / REMUX_SLOWEST > REMUX_TIMEOUT )); then REMUX_TIMEOUT=$(( size / REMUX_SLOWEST )); fi
   if [[ ! "$size" =~ ^[0-9]+$ || ! "$avail" =~ ^[0-9]+$ ]]; then
     log "Space check skipped: could not read the input size or the free space in $_remux_dir"
   else
@@ -613,6 +723,7 @@ run_remux(){
     if [[ $avail -lt $need ]]; then
       log "Space check failed: $(mib "$avail") MiB free in $_remux_dir, $(mib "$need") MiB needed (input $(mib "$size") MiB plus 10%)"
       log "Remux not run: not enough free space"
+      _remux_full=1
       return 1
     fi
     log "Space check passed: $(mib "$avail") MiB free in $_remux_dir, $(mib "$need") MiB needed"
@@ -623,12 +734,17 @@ run_remux(){
   # the audio streams) gets the explicit ADTS filter in A and B: the muxer's own aborts the
   # copy on a corrupt AAC packet, and FFmpeg refuses the filter on any other audio.
   # MPEG-TS lists each stream twice (in its program and on its own): count each index once.
-  capture "$REMUX_PROBE_TIMEOUT" "$FFPROBE" -v error -show_entries stream=index,codec_name,codec_type -of csv=p=0 "file:$REMUX_INPUT"
+  capture "$REMUX_INPUT_TIMEOUT" "$FFPROBE" -v error -show_entries stream=index,codec_name,codec_type -of csv=p=0 "file:$REMUX_INPUT" || CAPTURED=""
   remux_exit_if_stopped
+  if [[ "$CAPTURED" != *,video* && "$CAPTURED" != *,audio* ]]; then
+    log "Remux not run: ffprobe could not tell what $REMUX_INPUT holds, so a copy could not be checked"
+    return 1
+  fi
   _remux_in_types=$'\n'"$CAPTURED"$'\n'
   local seen=" " x
   while IFS=, read -r x s f; do
     [[ "$seen" == *" $x "* ]] && continue; seen+="$x "
+    [[ "$s" == dvb_teletext ]] && teletext+=(-map "-0:$x")
     [[ "$f" == audio ]] && { [[ "$s" == aac ]] && bsf+=("-bsf:a:$n" aac_adtstoasc); n=$((n + 1)); }
   done <<< "$CAPTURED"
 
@@ -640,17 +756,20 @@ run_remux(){
     return 0
   fi
   rm -f -- "$_remux_tmp" 2>/dev/null
+  remux_give_up && return 1
 
   # Attempt B: video and audio copied, only usable streams, no data streams, subtitles in
-  # FFmpeg's Matroska default (DVB teletext cannot be copied into Matroska).
+  # FFmpeg's Matroska default. DVB teletext is left out: Matroska cannot hold it, and this
+  # FFmpeg cannot convert it.
   remux_server_args B
   log "Copy failed: retrying with usable streams only"
-  if remux_attempt B "${server[@]}" "${bsf[@]}" "${REMUX_OUTPUT_OPTS[@]}" "${overwrite[@]}" "file:$_remux_tmp"; then
+  if remux_attempt B "${server[@]}" "${teletext[@]}" "${bsf[@]}" "${REMUX_OUTPUT_OPTS[@]}" "${overwrite[@]}" "file:$_remux_tmp"; then
     remux_finalize || return 1
     log "Remux finished: $REMUX_OUTPUT (usable streams copied)"
     return 0
   fi
   rm -f -- "$_remux_tmp" 2>/dev/null
+  remux_give_up && return 1
 
   # Attempt C: as B, but audio re-encoded to AAC and no subtitles. No audio filter: with
   # real FFmpeg, aresample=async=1 moved the audio 35 to 70 ms late after a timestamp jump,
@@ -685,6 +804,15 @@ main(){
 
   if is_remux; then
     run_remux || rc=$?
+    if [[ $rc -ne 0 && ! -e "$REMUX_INPUT" && -s "$REMUX_OUTPUT" ]]; then
+      log "The .ts is gone and its .mkv is there: nothing left to do"
+      rc=0
+    fi
+    # The server shows the user why, from the last lines FFmpeg prints.
+    if [[ $rc -ne 0 ]]; then
+      if [[ $_remux_full -eq 1 ]]; then echo "$REMUX_OUTPUT: No space left on device" >&2
+      else echo "$REMUX_OUTPUT: not converted, the .ts is kept (see logs/ffmpeg_wrapper.log)" >&2; fi
+    fi
     exit "$rc"
   fi
 

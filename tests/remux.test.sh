@@ -10,6 +10,8 @@
 #   each AAC input audio stream n -> -bsf:a:n aac_adtstoasc in A and B, never in C;
 #   FFmpeg exits 0 with an empty or unreadable output, or one without the input's video
 #     or audio -> counted as a failure;
+#   an output without the input's video packets, an input that cannot be read to its end or
+#     described, an output the disk refuses -> a failure, and the server keeps the .ts;
 #   an existing .mkv -> never deleted by a failing, stopped or killed run;
 #   -n             -> no -y added; an existing .mkv kept and exit 0 without a run (as FFmpeg);
 #   too little space -> exit 1 and no FFmpeg run; free space unreadable or slow -> goes ahead;
@@ -50,6 +52,8 @@ cd "$W" || exit 1
 #   okempty   exit 0 without writing anything
 #   okbad     write "NOSTREAMS", exit 0 (the stand-in ffprobe finds no stream in it)
 #   okvideo   write "VONLY", exit 0 (the stand-in ffprobe finds only a video stream)
+#   okshort   write "SHORT", exit 0 (video and audio, but only 300 of 9000 video packets)
+#   okmute    write "MUTE", exit 0 (every packet, but only a quarter of the sound decodes)
 #   <number>  write "partial" to the output, then exit with that code
 #   early:<n> exit <n> without touching the output (like an unreadable input)
 #   hang      write "partial", record the process id in $W/pid.ffmpeg, wait
@@ -62,6 +66,12 @@ W="${FAKE_DIR:?}"
 if [[ "${1:-}" == -hide_banner && "${2:-}" == -encoders ]]; then
   echo " A....D aac                  AAC (Advanced Audio Coding)"
   [[ -e "$W/has-fdk" ]] && echo " A....D libfdk_aac           Fraunhofer FDK AAC"
+  exit 0
+fi
+# The sound of a file, decoded: MUTE decodes to a quarter of it.
+if [[ "$*" == *" -f u8 pipe:1" ]]; then
+  while [[ $# -gt 0 && "$1" != -i ]]; do shift; done
+  case "$(head -c 4 "${2#file:}" | tr -d '\0')" in MUTE) head -c 200000 /dev/zero ;; *) head -c 800000 /dev/zero ;; esac
   exit 0
 fi
 out="${!#}"; out="${out#file:}"
@@ -81,6 +91,8 @@ case "$step" in
   okempty) exit 0 ;;
   okbad) printf 'NOSTREAMS' > "$out"; exit 0 ;;
   okvideo) printf 'VONLY' > "$out"; exit 0 ;;
+  okmute) printf 'MUTE' > "$out"; exit 0 ;;
+  okshort) printf 'SHORT' > "$out"; exit 0 ;;
   early:*) exit "${step#early:}" ;;
   hang) printf 'partial' > "$out"; echo "$$" > "$W/pid.ffmpeg"; exec sleep 600 ;;
   slowstop) exec 3> "$out"; echo "$$" > "$W/pid.ffmpeg"
@@ -99,12 +111,20 @@ cat > "$W/fake-ffprobe" <<'EOF'
 #!/bin/bash
 f="${!#}"; f="${f#file:}"
 echo "$*" >> "${FAKE_DIR:?}/probes"
+# Counting packets: the file comes in through a pipe.
+if [[ "$*" == *count_packets* ]]; then
+  t="$(head -c 5 | tr -d '\0')"; cat > /dev/null
+  [[ "$t" == SHORT ]] && printf '0,300\n' || printf '0,9000\n\n0,9000\n'
+  exit 0
+fi
 if [[ -n "${PROBE_SLEEP:-}" && "$f" == *.mkv ]]; then echo "$$" > "$FAKE_DIR/pid.probe"; sleep "$PROBE_SLEEP"; fi
 case "$(head -c 9 "$f" 2>/dev/null)" in
-  GOOD*) printf 'index=0\ncodec_type=video\nindex=1\ncodec_type=audio\nduration=4.000000\n' ;;
+  GOOD*|SHORT|MUTE) printf 'index=0\ncodec_type=video\nindex=1\ncodec_type=audio\nduration=4.000000\n' ;;
   VONLY) printf 'index=0\ncodec_type=video\nduration=4.000000\n' ;;
   AVIN) printf '0,h264,video\n1,aac,audio\n2,aac,audio\n' ;;
   MIXIN) printf '0,h264,video\n1,ac3,audio\n2,aac,audio\n' ;;
+  PLAIN*) printf '0,h264,video\n1,ac3,audio\n' ;;
+  TTIN) printf '0,h264,video\n1,ac3,audio\n2,dvb_teletext,subtitle\n' ;;
   VIN) printf '0,h264,video\n' ;;
   PROGIN) printf '0,h264,video\n1,aac,audio\n2,ac3,audio\n3,aac,audio\n4,mp2,audio\n\n0,h264,video\n1,aac,audio\n2,ac3,audio\n3,aac,audio\n4,mp2,audio\n' ;;
   NOSTREAMS) printf 'duration=N/A\n' ;;
@@ -139,25 +159,28 @@ has()  { [[ " $1 " == *" $2 "* ]] || fail "$3: expected '$2' in: $1"; }
 hasnt(){ [[ " $1 " != *" $2 "* ]] || fail "$3: did not expect '$2' in: $1"; }
 plan(){ printf '%s\n' "$@" > "$W/plan"; }
 # The temporary files (of any run) for the .mkv $1.
-temps(){ local d b; d="$(dirname "$1")"; b="$(basename "$1")"; compgen -G "$d/.$b.ffmpeg-wrapper-*.mkv"; }
+temps(){ local d b; d="$(dirname "$1")"; b="$(basename "$1")"; compgen -G "$d/.ffmpeg-wrapper/.$b.ffmpeg-wrapper-*.mkv"; }
 no_temps(){ [[ -z "$(temps "$1")" ]] || fail "$2: a temporary file was left: $(temps "$1")"; }
 
 mkdir -p "$W/rec" "$W/bin"
 IN="$W/rec/show.ts"; OUT="$W/rec/show.mkv"
-head -c 4096 /dev/zero > "$IN"
+{ printf 'PLAIN'; head -c 4096 /dev/zero; } > "$IN"
+# An .mkv newer than its .ts counts as done; most tests here put an older one in place.
+touch -d '1 day' "$IN"
+LOOK="-analyzeduration 30000000 -probesize 50000000"
 OUTOPT="-dn -max_muxing_queue_size 4096"
-TMPRE="file:$W/rec/\.show\.mkv\.ffmpeg-wrapper-[0-9]+\.mkv"
+TMPRE="file:$W/rec/\.ffmpeg-wrapper/\.show\.mkv\.ffmpeg-wrapper-[0-9]+\.mkv"
 
 # 1. A remux: one run, the server's arguments unchanged and -y before the temporary output,
-#    which ends up renamed to the .mkv. ffprobe runs twice: the input's streams and the
-#    output check.
+#    which ends up renamed to the .mkv. ffprobe runs four times: the input's streams, the
+#    output check, and the video packets of both.
 plan ok; rm -f "$OUT"
 wrap -hide_banner -i "$IN" -map 0 -c copy "$OUT"
 [[ $RC -eq 0 ]] || fail "remux exited $RC"
 [[ $(calls) -eq 1 ]] || fail "remux: expected one FFmpeg run, got $(calls)"
 c="$(call 1)"
 [[ "$c" =~ ^"-hide_banner -i $IN -map 0 -c copy -y "$TMPRE$ ]] || fail "remux arguments: $c"
-[[ $(wc -l < "$W/probes") -eq 2 ]] || fail "remux: expected two ffprobe runs, got $(wc -l < "$W/probes")"
+[[ $(wc -l < "$W/probes") -eq 4 ]] || fail "remux: expected four ffprobe runs, got $(wc -l < "$W/probes")"
 [[ "$(cat "$OUT" 2>/dev/null)" == "GOOD 1" ]] || fail "remux: the .mkv does not hold the run's output"
 no_temps "$OUT" "remux"
 [[ ! -s "$W/stdout" && ! -s "$W/stderr" ]] || fail "remux printed to stdout/stderr: $(cat "$W/stdout" "$W/stderr")"
@@ -173,14 +196,14 @@ wrap -i "$IN" -map 0 -c copy -c:s copy "$OUT"
 [[ $(calls) -eq 2 ]] || fail "fallback: expected two runs, got $(calls)"
 [[ ! -e "$W/outexisted.2" ]] || fail "fallback: attempt A's temporary file was not deleted before attempt B"
 c="$(call 2)"
-[[ "$c" =~ ^"-i $IN -map 0:u -c:v copy -c:a copy $OUTOPT -y "$TMPRE$ ]] || fail "attempt B arguments: $c"
+[[ "$c" =~ ^"$LOOK -i $IN -map 0:u -c:v copy -c:a copy $OUTOPT -y "$TMPRE$ ]] || fail "attempt B arguments: $c"
 [[ "$(cat "$OUT")" == "GOOD 2" ]] || fail "fallback: the .mkv is not attempt B's output"
 no_temps "$OUT" "fallback"
 plan 1 1 ok; rm -f "$OUT"
 wrap -i "$IN" -map 0 -c copy -c:s copy "$OUT"
 [[ $RC -eq 0 && $(calls) -eq 3 && ! -e "$W/outexisted.3" && "$(cat "$OUT")" == "GOOD 3" ]] || fail "attempt C: exit $RC, $(calls) runs"
 c="$(call 3)"
-[[ "$c" =~ ^"-i $IN -map 0:u -c:v copy -c:a aac -b:a 384k -sn $OUTOPT -y "$TMPRE$ ]] || fail "attempt C arguments: $c"
+[[ "$c" =~ ^"$LOOK -i $IN -map 0:u -c:v copy -c:a aac -b:a 384k -sn $OUTOPT -y "$TMPRE$ ]] || fail "attempt C arguments: $c"
 no_temps "$OUT" "attempt C"
 # An explicit audio copy option stays in B and is dropped in C; video options stay. Only a
 # whole-input map gets ":u"; a map that names streams stays as given.
@@ -188,15 +211,15 @@ plan 1 1 ok; rm -f "$OUT"
 wrap -i "$IN" -map 1 -map 0:v -map 0:a:0 -c:v copy -c:a copy -c:s copy "$OUT"
 [[ "$(call 1)" == "-i $IN -map 1 -map 0:v -map 0:a:0 -c:v copy -c:a copy -c:s copy -y file:"* ]] \
   || fail "attempt A must keep the server's arguments: $(call 1)"
-[[ "$(call 2)" == "-i $IN -map 1:u -map 0:v -map 0:a:0 -c:v copy -c:a copy $OUTOPT -y "* ]] \
+[[ "$(call 2)" == "$LOOK -i $IN -map 1:u -map 0:v -map 0:a:0 -c:v copy -c:a copy $OUTOPT -y "* ]] \
   || fail "attempt B with -c:a copy and stream maps: $(call 2)"
-[[ "$(call 3)" == "-i $IN -map 1:u -map 0:v -map 0:a:0 -c:v copy -c:a aac -b:a 384k -sn $OUTOPT -y "* ]] \
+[[ "$(call 3)" == "$LOOK -i $IN -map 1:u -map 0:v -map 0:a:0 -c:v copy -c:a aac -b:a 384k -sn $OUTOPT -y "* ]] \
   || fail "attempt C with -c:a copy and stream maps: $(call 3)"
 # No -map from the server: B and C take every usable stream.
 plan 1 1 ok; rm -f "$OUT"
 wrap -i "$IN" -c copy "$OUT"
-[[ "$(call 2)" == "-i $IN -c:v copy -c:a copy -map 0:u $OUTOPT -y "* ]] || fail "attempt B without -map: $(call 2)"
-[[ "$(call 3)" == "-i $IN -c:v copy -map 0:u -c:a aac "* ]] || fail "attempt C without -map: $(call 3)"
+[[ "$(call 2)" == "$LOOK -i $IN -c:v copy -c:a copy -map 0:u $OUTOPT -y "* ]] || fail "attempt B without -map: $(call 2)"
+[[ "$(call 3)" == "$LOOK -i $IN -c:v copy -map 0:u -c:a aac "* ]] || fail "attempt C without -map: $(call 3)"
 
 # 4b. Bitrate settings: REMUX_AUDIO_BITRATE, then the older CATCHUP_AUDIO_BITRATE.
 plan 1 1 ok; rm -f "$OUT"
@@ -229,6 +252,38 @@ printf 'AVIN' > "$W/rec/av.ts"; plan okvideo ok; rm -f "$OUT"
 wrap -i "$W/rec/av.ts" -map 0 -c copy "$OUT"
 [[ $RC -eq 0 && $(calls) -eq 2 && "$(cat "$OUT")" == "GOOD 2" ]] || fail "output without the input's audio: exit $RC, $(calls) runs"
 grep -q "and no audio in the output" "$W/log" || fail "a missing audio stream was not logged"
+# FFmpeg stops at a read error and still exits 0: an output without most of the input's video
+# packets failed, and the .mkv that is there stays.
+printf 'OLD' > "$OUT"; plan okshort okshort okshort
+wrap -i "$IN" -map 0 -c copy "$OUT"
+[[ $RC -eq 1 && $(calls) -eq 3 && "$(cat "$OUT")" == OLD ]] || fail "outputs cut short: expected exit 1 and the old .mkv, got $RC"
+grep -q "holds 300 of the input's 9000 video packets" "$W/log" || fail "an output cut short was not logged"
+no_temps "$OUT" "outputs cut short"
+# Every packet is there, but the sound stops decoding part-way (an AAC channel change): A and B
+# failed, and C encodes the sound anew.
+plan okmute okmute ok; wrap -i "$IN" -map 0 -c copy "$OUT"
+[[ $RC -eq 0 && $(calls) -eq 3 && "$(cat "$OUT")" == "GOOD 3" ]] || fail "sound lost in the copy: exit $RC, $(calls) runs"
+grep -q "plays 25 s of the input's 100 s of sound" "$W/log" || fail "lost sound was not logged"
+printf 'OLD' > "$OUT"
+# The input cannot be read to its end (a stand-in cat that fails, as on a bad sector or a lost
+# share): exit 1 after one attempt, whatever FFmpeg made of it.
+printf '#!/bin/bash\n/bin/cat "$@"\n[[ "$*" != *show.ts ]]\n' > "$W/bin/cat"; chmod +x "$W/bin/cat"
+plan ok ok ok; XENV=(PATH="$W/bin:$PATH"); wrap -i "$IN" -map 0 -c copy "$OUT"; XENV=()
+[[ $RC -eq 1 && $(calls) -eq 1 && "$(cat "$OUT")" == OLD ]] || fail "input not readable to its end: exit $RC, $(calls) runs"
+rm -f "$W/bin/cat"
+# The disk refuses the data when it is written out: a failure. A file system without that
+# request: not one.
+printf '#!/bin/bash\necho "sync: error syncing: ${SYNC_SAYS}" >&2; exit 1\n' > "$W/bin/sync"; chmod +x "$W/bin/sync"
+plan ok ok ok; XENV=(PATH="$W/bin:$PATH" SYNC_SAYS="No space left on device"); wrap -i "$IN" -map 0 -c copy "$OUT"; XENV=()
+[[ $RC -eq 1 && "$(cat "$OUT")" == OLD ]] || fail "disk full at write-out: exit $RC"
+plan ok; XENV=(PATH="$W/bin:$PATH" SYNC_SAYS="Invalid argument"); wrap -i "$IN" -map 0 -c copy "$OUT"; XENV=()
+[[ $RC -eq 0 && "$(cat "$OUT")" == "GOOD 1" ]] || fail "file system without fsync: exit $RC"
+rm -f "$W/bin/sync" "$OUT"
+# ffprobe cannot describe the input: nothing could be checked, so nothing is run.
+printf 'UNKNOWN' > "$W/rec/odd.ts"; plan ok
+wrap -i "$W/rec/odd.ts" -map 0 -c copy "$OUT"
+[[ $RC -eq 1 && $(calls) -eq 0 && ! -e "$OUT" ]] || fail "input that ffprobe cannot read: exit $RC, $(calls) runs"
+rm -f "$W/rec/odd.ts"
 # The ADTS filter: in A and B for each AAC audio stream (its index among the audio streams).
 plan 1 1 ok; rm -f "$OUT"; wrap -i "$W/rec/av.ts" -map 0 -c copy "$OUT"
 for n in 1 2; do has "$(call $n)" "-bsf:a:0 aac_adtstoasc -bsf:a:1 aac_adtstoasc" "AAC input, attempt $n"; done
@@ -248,6 +303,17 @@ for n in 1 2; do
 done
 [[ "$(call 3)" != *bsf* ]] || fail "program + stream entries, attempt C: the ADTS filter was added"
 rm -f "$W/rec/av.ts" "$W/rec/mix.ts" "$W/rec/v.ts" "$W/rec/prog.ts"
+
+# DVB teletext is left out of B, by its stream number.
+printf 'TTIN' > "$W/rec/tt.ts"; plan 1 ok; rm -f "$OUT"; wrap -i "$W/rec/tt.ts" -c copy "$OUT"
+[[ $RC -eq 0 && "$(call 1)" != *"-map -0"* ]] || fail "teletext, attempt A: exit $RC: $(call 1)"
+has "$(call 2)" "-map 0:u -map -0:2" "teletext, attempt B"
+rm -f "$W/rec/tt.ts" "$OUT"
+# A name near the limit of 255 bytes still gets a temporary file, removed like any other.
+long="$W/rec/$(printf 'x%.0s' {1..251}).mkv"; plan ok; wrap -i "$IN" -map 0 -c copy "$long"
+[[ $RC -eq 0 && "$(cat "$long")" == "GOOD 1" ]] || fail "a 255-byte name: exit $RC"
+[[ -z "$(compgen -G "$W/rec/.ffmpeg-wrapper/.*")" ]] || fail "a 255-byte name: a temporary file was left"
+rm -f "$long"
 
 # 5c. An existing .mkv is never deleted by a failing run, and a good run replaces it.
 for p in "early:1 early:1 early:1" "3 5 7" "okbad okbad okbad"; do
@@ -307,10 +373,10 @@ grep -q 'did not answer within 1s' "$W/log" || fail "hung free space query: not 
 rm -f "$W/bin/stat" "$W/bin/df" "$OUT"
 # A dead run's leftover is removed before the space check (audit2 robust s1): this stand-in
 # stat reports less free space than the input needs while any leftover of show.mkv exists.
-printf '#!/bin/bash\nif [[ "$1" == -f ]]; then compgen -G "%s/.show.mkv.ffmpeg-wrapper-*.mkv" >/dev/null && echo \"1 1024\" || echo \"100000 1024\"; exit 0; fi\nexec /usr/bin/stat "$@"\n' "$W/rec" > "$W/bin/stat"
+printf '#!/bin/bash\nif [[ "$1" == -f ]]; then compgen -G "%s/.ffmpeg-wrapper/.show.mkv.ffmpeg-wrapper-*.mkv" >/dev/null && echo \"1 1024\" || echo \"100000 1024\"; exit 0; fi\nexec /usr/bin/stat "$@"\n' "$W/rec" > "$W/bin/stat"
 chmod +x "$W/bin/stat"; plan ok; rm -f "$OUT"
 dead=999999; while kill -0 "$dead" 2>/dev/null || [[ -e /proc/$dead ]]; do dead=$((dead - 1)); done
-printf 'partial' > "$W/rec/.show.mkv.ffmpeg-wrapper-$dead.mkv"
+printf 'partial' > "$W/rec/.ffmpeg-wrapper/.show.mkv.ffmpeg-wrapper-$dead.mkv"
 XENV=(PATH="$W/bin:$PATH"); wrap -i "$IN" -map 0 -c copy "$OUT"; XENV=()
 [[ $RC -eq 0 && "$(cat "$OUT" 2>/dev/null)" == "GOOD 1" ]] || fail "leftover before the space check: exit $RC"
 no_temps "$OUT" "leftover before the space check"
@@ -369,7 +435,7 @@ wrap -i "$IN" -map 0 -c copy "file:$OUT"
 no_temps "$OUT" "file: output, all failing"; [[ ! -e "$W/file:" ]] || fail "a 'file:' folder was made"
 # Odd names are kept intact.
 for nm in "UPPER.TS" "with space.ts" 'dollar $HOME `x`.ts' $'new\nline.ts' "ünïcødé 録画.ts" "glob*?[a].ts"; do
-  head -c 4096 /dev/zero > "$R/$nm"; plan ok; o="$R/${nm%.*}.MkV"
+  printf PLAIN > "$R/$nm"; plan ok; o="$R/${nm%.*}.MkV"
   OUT="$o" wrap -i "$R/$nm" -map 0 -c copy "$o"
   [[ $RC -eq 0 && "$(cat "$o")" == "GOOD 1" ]] || fail "odd name $(printf %q "$nm"): exit $RC"
   rm -f "$o" "$R/$nm"
@@ -439,19 +505,21 @@ fi
 
 # 9c. Leftover temporary files: one whose process is gone is removed; one whose process
 #     exists is kept while it is recent, and removed once unchanged for 10 minutes (a reused
-#     process id); temporary files of other .mkv names are not touched.
+#     process id); other names in the folder of temporary files count too.
 sleep 60 & live=$!; echo "$live" > "$W/pid.live"
 dead=999999; while kill -0 "$dead" 2>/dev/null || [[ -e /proc/$dead ]]; do dead=$((dead - 1)); done
-D="$W/rec/.show.mkv.ffmpeg-wrapper"
-printf x > "$D-$dead.mkv"; printf x > "$D-$live.mkv"; printf x > "$W/rec/.other.mkv.ffmpeg-wrapper-$dead.mkv"
+D="$W/rec/.ffmpeg-wrapper/.show.mkv.ffmpeg-wrapper"
+printf x > "$W/rec/.show.mkv.ffmpeg-wrapper-$dead.mkv"   # where older images put them
+printf x > "$D-$dead.mkv"; printf x > "$D-$live.mkv"; printf x > "$W/rec/.ffmpeg-wrapper/.other.mkv.ffmpeg-wrapper-$dead.mkv"
 printf x > "$D-1.mkv"; touch -d '3 hours ago' "$D-1.mkv"   # process 1 always exists
 plan ok; wrap -i "$IN" -map 0 -c copy "$OUT"
 [[ $RC -eq 0 ]] || fail "leftovers: exit $RC"
 [[ ! -e "$D-$dead.mkv" ]] || fail "leftovers: a dead run's temporary file was kept"
 [[ ! -e "$D-1.mkv" ]] || fail "leftovers: a 3-hour-old temporary file whose process id exists was kept"
 [[ -e "$D-$live.mkv" ]] || fail "leftovers: a live run's temporary file was removed"
-[[ -e "$W/rec/.other.mkv.ffmpeg-wrapper-$dead.mkv" ]] || fail "leftovers: another .mkv's temporary file was removed"
-kill "$live" 2>/dev/null; rm -f "$D-$live.mkv" "$D-1.mkv" "$W/rec/.other.mkv.ffmpeg-wrapper-$dead.mkv" "$OUT"
+[[ ! -e "$W/rec/.ffmpeg-wrapper/.other.mkv.ffmpeg-wrapper-$dead.mkv" ]] || fail "leftovers: a dead run's file of another .mkv was kept"
+[[ ! -e "$W/rec/.show.mkv.ffmpeg-wrapper-$dead.mkv" ]] || fail "leftovers: a file beside the recordings was kept"
+kill "$live" 2>/dev/null; rm -f "$D-$live.mkv" "$D-1.mkv" "$OUT"
 
 # 9d. The server stops a remux and starts it again at once, before the first wrapper has
 #     exited (its FFmpeg takes 2 s to stop and keeps writing meanwhile). The second run's
@@ -479,6 +547,23 @@ wait_file "$W/renamed" || fail "stop after the rename: the rename never happened
 kill -TERM "$WP"; wait "$WP"
 [[ "$(cat "$OUT" 2>/dev/null)" == "GOOD 1" ]] || fail "stop after the rename: the finished .mkv was removed"
 rm -f "$W/bin/date" "$W/bin/mv" "$W/renamed" "$OUT"
+
+# 9ea. Two runs for the same recording: the second waits for the first and then reports success
+#      without a run.
+printf 'PLAIN' > "$W/rec/twice.ts"; T="$W/rec/twice.mkv"; plan ok; : > "$W/calls"
+env "${ENV[@]}" LOG_FILE="$W/log" bash "$FFW" -i "$W/rec/twice.ts" -c copy "$T" > /dev/null 2>&1 & p1=$!
+env "${ENV[@]}" LOG_FILE="$W/log" bash "$FFW" -i "$W/rec/twice.ts" -c copy "$T" > /dev/null 2>&1 & p2=$!
+wait "$p1"; ra=$?; wait "$p2"; rb=$?
+[[ $ra -eq 0 && $rb -eq 0 && $(calls) -eq 1 && "$(cat "$T")" == "GOOD 1" ]] || fail "two runs at once: exits $ra/$rb, $(calls) runs"
+# The .ts is gone by then: still success. Without an .mkv: a failure.
+rm -f "$W/rec/twice.ts"; wrap -i "$W/rec/twice.ts" -c copy "$T"
+[[ $RC -eq 0 && $(calls) -eq 0 && "$(cat "$T")" == "GOOD 1" ]] || fail "second run after the .ts went: exit $RC"
+rm -f "$T"; wrap -i "$W/rec/twice.ts" -c copy "$T"; [[ $RC -ne 0 ]] || fail "no .ts and no .mkv: exit 0"
+# A rename that does not happen is a failure, also when the temporary file is gone.
+printf '#!/bin/bash\nrm -f -- "${@: -2:1}"; exit 1\n' > "$W/bin/mv"; chmod +x "$W/bin/mv"; rm -f "$OUT"; plan ok
+XENV=(PATH="$W/bin:$PATH"); wrap -i "$IN" -map 0 -c copy "$OUT"; XENV=(); rm -f "$W/bin/mv"
+[[ $RC -ne 0 && ! -e "$OUT" ]] || fail "lost temporary file: exit $RC"
+grep -q 'the .ts is kept' "$W/stderr" || fail "a failure was not said on stderr"
 
 # 9f. The time limit ends a hung attempt (limit lowered to 1 s by sourcing the wrapper).
 plan hang hang hang; : > "$W/calls"; t0=$SECONDS

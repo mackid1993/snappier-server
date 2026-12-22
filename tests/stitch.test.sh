@@ -655,7 +655,7 @@ n="$(for n in "$W/still"/*.mkv; do audio_packets "$n"; done | sort -u | comm -23
 [[ $n -le 12 ]] || fail "still: $n audio packets were lost: $(cat "$W/log")"
 # marks of the piece a joined file replaced, left by a scan that was killed right after the install
 scen stalemarks "0_600_-" "200_1000_.part2"
-mkdir -p "$W/kill-sync"; printf '#!/bin/bash\n[[ "$*" == *555555555555.mkv* ]] && kill -9 $PPID\nexec /usr/bin/sync "$@"\n' > "$W/kill-sync/sync"; chmod +x "$W/kill-sync/sync"
+mkdir -p "$W/kill-sync"; printf '#!/bin/bash\n[[ "$*" == *555555555555.mkv* ]] && { kill -9 $PPID; exit 1; }\nexec /usr/bin/sync "$@"\n' > "$W/kill-sync/sync"; chmod +x "$W/kill-sync/sync"
 touch -d '1 hour ago' "$W/stalemarks/$BASE.edl"
 ( PATH="$W/kill-sync:$PATH" run "$W/stalemarks" ) 2>/dev/null
 [[ -e "$W/stalemarks/$BASE.edl" && -e "$W/stalemarks/$BASE.part2.mkv" ]] || fail "stalemarks: the kill was not simulated"
