@@ -1,10 +1,9 @@
 ########################################
 # Snappier Server, build chosen at runtime
 #
-# Debian 13 (trixie) slim with FFmpeg 9 as the image's only FFmpeg. It is built
-# from FFmpeg's own source, at the head of its newest 9.x release branch, so every
-# image build picks up that branch's fixes. The Snappier Server desktop app
-# carries FFmpeg 9 too.
+# Debian 13 (trixie) slim with one FFmpeg: the newest build that BtbN publishes
+# (https://github.com/BtbN/FFmpeg-Builds), downloaded at every image build and
+# checked against the checksums of the same release. No version is pinned.
 # Comskip is built from upstream Comskip and runs on the same FFmpeg
 # libraries. The Snappier Server CLI is not baked in: at container start
 # snappier-select.sh installs the build named by SNAPPIER_VERSION
@@ -12,7 +11,7 @@
 ########################################
 
 ########################################
-# Stage 1: Build FFmpeg 9, and Comskip against it
+# Stage 1: Download FFmpeg, and build Comskip against it
 ########################################
 FROM debian:trixie-slim AS comskip-build
 
@@ -20,56 +19,60 @@ ARG DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl git \
-      build-essential autoconf automake libtool nasm pkg-config libargtable2-dev \
-      libssl-dev zlib1g-dev libbz2-dev liblzma-dev libxml2-dev \
-      libx264-dev libx265-dev libvpx-dev libdav1d-dev libsvtav1enc-dev \
-      libopus-dev libmp3lame-dev libvorbis-dev libass-dev libfreetype-dev libfontconfig-dev libzvbi-dev \
-      libva-dev libdrm-dev $([ "$(dpkg --print-architecture)" = amd64 ] && echo libvpl-dev) \
+      ca-certificates curl git xz-utils \
+      build-essential autoconf automake libtool pkg-config libargtable2-dev \
  && rm -rf /var/lib/apt/lists/*
 
-# FFmpeg: the newest release branch of major version 9 (release/9.0, 9.1, ...). GPL build; nothing in it
-# forbids redistribution (no --enable-nonfree). Quick Sync is for Intel, so only the amd64 build has it. NVIDIA's header files come from FFmpeg's nv-codec-headers.
+# FFmpeg: BtbN's GPL build of FFmpeg's master branch, with shared libraries because Comskip links to them.
+# The release is replaced every day, so the archive and the checksum file can disagree for a few minutes:
+# both are downloaded again, up to 6 times, and then the build fails.
 RUN set -eux; \
-  mkdir -p /usr/local/share/snappier-server; \
-  git clone -q --depth=1 https://github.com/FFmpeg/nv-codec-headers.git /tmp/nv; make -s -C /tmp/nv PREFIX=/usr/local install; \
-  BRANCH="$(git ls-remote --heads https://github.com/FFmpeg/FFmpeg.git 'release/9.*' | sed 's#.*refs/heads/##' | sort -V | tail -1)"; \
-  [ -n "$BRANCH" ]; \
-  git clone -q --depth=1 --branch "$BRANCH" https://github.com/FFmpeg/FFmpeg.git /tmp/ffmpeg; \
-  cd /tmp/ffmpeg; \
-  QSV=''; QSV_ENCODER=''; if [ "$(dpkg --print-architecture)" = amd64 ]; then QSV=--enable-libvpl; QSV_ENCODER=h264_qsv; fi; \
-  ./configure --prefix=/opt/ffmpeg --extra-ldflags='-Wl,-rpath,/opt/ffmpeg/lib' \
-    --enable-gpl --enable-version3 --enable-shared --disable-static --disable-doc --disable-debug --disable-ffplay \
-    --enable-openssl --enable-libxml2 --enable-libx264 --enable-libx265 --enable-libvpx --enable-libdav1d --enable-libsvtav1 \
-    --enable-libopus --enable-libmp3lame --enable-libvorbis --enable-libass --enable-libfreetype --enable-libfontconfig --enable-libzvbi \
-    --enable-libdrm --enable-vaapi $QSV --enable-ffnvcodec --enable-nvenc --enable-nvdec --enable-cuvid \
-    || { tail -40 ffbuild/config.log; exit 1; }; \
-  make -s -j"$(nproc)"; make -s install; \
-  /opt/ffmpeg/bin/ffmpeg -hide_banner -version | head -1; \
+  QSV_ENCODER=''; \
+  case "$(dpkg --print-architecture)" in \
+    amd64) TARGET=linux64; QSV_ENCODER=h264_qsv ;; \
+    arm64) TARGET=linuxarm64 ;; \
+    *) echo "No FFmpeg build for this architecture"; exit 1 ;; \
+  esac; \
+  URL=https://github.com/BtbN/FFmpeg-Builds/releases/download/latest; \
+  FILE="ffmpeg-master-latest-$TARGET-gpl-shared.tar.xz"; \
+  mkdir -p /tmp/ffmpeg /opt/ffmpeg /usr/local/share/snappier-server; cd /tmp/ffmpeg; \
+  VERIFIED=''; \
+  for TRY in 1 2 3 4 5 6; do \
+    rm -f "$FILE" checksums.sha256 expected.sha256; \
+    if curl -fsSL --retry 3 --connect-timeout 30 -o checksums.sha256 "$URL/checksums.sha256" \
+      && curl -fsSL --retry 3 --connect-timeout 30 -o "$FILE" "$URL/$FILE" \
+      && awk -v f="$FILE" '$2 == f || $2 == "*" f' checksums.sha256 > expected.sha256 \
+      && [ "$(wc -l < expected.sha256)" -eq 1 ] \
+      && sha256sum -c expected.sha256; then VERIFIED=yes; break; fi; \
+    echo "FFmpeg download $TRY of 6 failed, or its checksum is missing or wrong"; \
+    if [ "$TRY" -lt 6 ]; then sleep 60; fi; \
+  done; \
+  [ -n "$VERIFIED" ]; \
+  tar -xJf "$FILE" -C /opt/ffmpeg --strip-components=1 --no-same-owner; \
+  grep -q 'GNU GENERAL PUBLIC LICENSE' /opt/ffmpeg/LICENSE.txt; \
+  sed -i 's|^prefix=.*|prefix=/opt/ffmpeg|' /opt/ffmpeg/lib/pkgconfig/*.pc; \
+  VERSION="$(/opt/ffmpeg/bin/ffmpeg -version | sed -n '1s/^ffmpeg version \([^ ]*\).*/\1/p')"; \
+  [ -n "$VERSION" ]; \
+  if /opt/ffmpeg/bin/ffmpeg -hide_banner -buildconf | grep -q -e --enable-nonfree; then echo "This FFmpeg build may not be redistributed"; exit 1; fi; \
   for e in libx264 libx265 aac h264_vaapi h264_nvenc $QSV_ENCODER; do /opt/ffmpeg/bin/ffmpeg -hide_banner -encoders 2>/dev/null | grep -q " $e " || { echo "FFmpeg was built without $e"; exit 1; }; done; \
-  printf '%-16s %-15s %s %s\n' "FFmpeg" "GPL-3.0+" "https://github.com/FFmpeg/FFmpeg" "$BRANCH commit $(git rev-parse HEAD), unmodified" > /usr/local/share/snappier-server/SOURCES; \
-  printf '%-16s %-15s %s %s\n' "nv-codec-headers" "MIT" "https://github.com/FFmpeg/nv-codec-headers" "commit $(git -C /tmp/nv rev-parse HEAD), headers only" >> /usr/local/share/snappier-server/SOURCES; \
-  rm -rf /tmp/ffmpeg /tmp/nv
+  printf '%-16s %-15s %s %s\n' "FFmpeg" "GPL-3.0" "https://github.com/BtbN/FFmpeg-Builds" "release latest, $FILE, version $VERSION, unmodified; license text in /opt/ffmpeg/LICENSE.txt" > /usr/local/share/snappier-server/SOURCES; \
+  rm -rf /tmp/ffmpeg
 
-# Upstream Comskip (master), unchanged, linked to that FFmpeg's libraries.
+# Upstream Comskip (master), unchanged, linked to that FFmpeg's libraries. Those libraries carry no search
+# path of their own, so Comskip needs an RPATH, which also covers the libraries they load; the linker's
+# default, a RUNPATH, does not (--disable-new-dtags selects the RPATH).
 RUN set -eux; \
   git clone -q --depth=1 https://github.com/erikkaashoek/Comskip.git /tmp/comskip; \
   cd /tmp/comskip; ./autogen.sh > /dev/null; \
-  PKG_CONFIG_PATH=/opt/ffmpeg/lib/pkgconfig LDFLAGS="-Wl,-rpath,/opt/ffmpeg/lib" ./configure > /dev/null; \
+  PKG_CONFIG_PATH=/opt/ffmpeg/lib/pkgconfig LDFLAGS="-Wl,--disable-new-dtags,-rpath,/opt/ffmpeg/lib" ./configure > /dev/null; \
   make -j"$(nproc)" comskip > /dev/null; \
   install -m 0755 comskip /usr/local/bin/comskip; \
-  ldd /usr/local/bin/comskip | grep -E 'libav|libsw'; \
-  ! ldd /usr/local/bin/comskip | grep -q 'not found'; \
-  ! ldd /usr/local/bin/comskip | grep -E 'libav|libsw' | grep -vq /opt/ffmpeg/lib/; \
-  printf '%-16s %-15s %s %s\n' "Comskip" "GPL-2.0+" "https://github.com/erikkaashoek/Comskip" "commit $(git rev-parse HEAD), unmodified" >> /usr/local/share/snappier-server/SOURCES
-
-# The Debian packages these programs need at run time, read from the programs themselves, for the final image.
-RUN set -eux; \
-  { ldd /usr/local/bin/comskip; for f in /opt/ffmpeg/bin/* /opt/ffmpeg/lib/*.so; do ldd "$f"; done; } \
-    | awk '$3 ~ /^\// && $3 !~ /^\/opt\/ffmpeg/ {print $3}' | sort -u | while read -r l; do dpkg -S "$(readlink -f "$l")" 2>/dev/null || dpkg -S "$l" 2>/dev/null || dpkg -S "/usr$l"; done \
-    | sed 's/:.*//' | sort -u > /usr/local/share/snappier-server/packages; \
-  [ "$(wc -l < /usr/local/share/snappier-server/packages)" -gt 10 ]; cat /usr/local/share/snappier-server/packages; \
-  rm -rf /opt/ffmpeg/include /opt/ffmpeg/lib/pkgconfig /opt/ffmpeg/share
+  ldd /usr/local/bin/comskip > /tmp/comskip.ldd; cat /tmp/comskip.ldd; \
+  grep -qE 'libav|libsw' /tmp/comskip.ldd; \
+  if grep -q 'not found' /tmp/comskip.ldd; then echo "Comskip has unresolved libraries"; exit 1; fi; \
+  if grep -E 'libav|libsw' /tmp/comskip.ldd | grep -vq /opt/ffmpeg/lib/; then echo "Comskip uses another FFmpeg"; exit 1; fi; \
+  printf '%-16s %-15s %s %s\n' "Comskip" "GPL-2.0+" "https://github.com/erikkaashoek/Comskip" "commit $(git rev-parse HEAD), unmodified" >> /usr/local/share/snappier-server/SOURCES; \
+  rm -rf /opt/ffmpeg/include /opt/ffmpeg/lib/pkgconfig /opt/ffmpeg/doc /opt/ffmpeg/man /opt/ffmpeg/bin/ffplay
 
 ########################################
 # Stage 2: Final image
@@ -87,26 +90,32 @@ LABEL org.opencontainers.image.source="https://github.com/mackid1993/snappier-se
 LABEL org.opencontainers.image.version="${VERSION}"
 LABEL org.opencontainers.image.created="${BUILD_DATE}"
 
-COPY --from=comskip-build /usr/local/share/snappier-server/packages /tmp/packages
+# FFmpeg contains its codec libraries, but opens Debian's libva, libdrm and libX11 when it uses a GPU, so ldd
+# does not list them. Debian's libva and FFmpeg's Quick Sync loader both search Debian's own driver folders.
+# fontconfig-config supplies the font settings and a font for FFmpeg's text filters.
 # Intel's video driver is in Debian's non-free section and exists for amd64 only.
 RUN sed -i 's/^Components: main$/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources \
  && apt-get update && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl jq unzip minisign tini tzdata procps libstdc++6 libargtable2-0 gosu \
-      mesa-va-drivers $(cat /tmp/packages) \
+      libva2 libva-drm2 libva-x11-2 libdrm2 libx11-6 fontconfig-config mesa-va-drivers \
       $([ "$(dpkg --print-architecture)" = amd64 ] && echo intel-media-va-driver-non-free i965-va-driver libmfx-gen1.2) \
- && rm -rf /var/lib/apt/lists/* /tmp/packages
+ && rm -rf /var/lib/apt/lists/*
 # NVIDIA: the NVIDIA Container Toolkit injects the driver when the container
 # runs with runtime: nvidia. The Intel and AMD drivers are Debian's packages above.
 ENV NVIDIA_VISIBLE_DEVICES=void \
     NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
 
-# FFmpeg 9, behind this image's wrapper.
+# FFmpeg, behind this image's wrapper. The loop checks that Debian has the libraries FFmpeg opens for a GPU.
 COPY --from=comskip-build /opt/ffmpeg /opt/ffmpeg
 RUN ln -s /opt/ffmpeg/bin/ffmpeg /usr/bin/ffmpeg.real \
  && ln -s /opt/ffmpeg/bin/ffprobe /usr/bin/ffprobe \
  && ! ldd /opt/ffmpeg/bin/ffmpeg | grep -q 'not found' \
- && /usr/bin/ffmpeg.real -hide_banner -version | head -1
+ && LIBS="$(grep -aohE 'lib(va|va-drm|va-x11|drm|X11)\.so\.[0-9]+' /opt/ffmpeg/lib/libavutil.so | sort -u)" \
+ && [ -n "$LIBS" ] \
+ && for l in $LIBS; do ldconfig -p | grep -qF "$l " || { echo "FFmpeg needs $l"; exit 1; }; done \
+ && /usr/bin/ffprobe -hide_banner -version > /dev/null \
+ && /usr/bin/ffmpeg.real -hide_banner -version
 COPY ffmpeg-wrapper.sh /usr/local/bin/ffmpeg
 COPY scripts/gpu.sh /usr/local/lib/snappier/gpu.sh
 RUN chmod +x /usr/local/bin/ffmpeg && ln -sf /usr/local/bin/ffmpeg /usr/bin/ffmpeg
@@ -163,13 +172,20 @@ RUN bash /tmp/tests/comskip-wrapper.test.sh /usr/local/bin/comskip \
 # COMSKIP_PATH and COMSKIP_INI point Snappier at this image's Comskip.
 # COMSKIP_THREADS is the number of threads each Comskip run uses (0 leaves it
 # to Comskip); set it in .env to change it.
+# SNAPPIER_RECORDING_SILENCE_SECONDS is Snappier Server's own setting: how long a
+# recording may receive nothing before the server continues it in a new part. The
+# standard value is 10; 30 also suits providers that normally pause for 10 to 20 seconds.
+# SSL_CERT_FILE names Debian's certificate bundle, so FFmpeg's built-in OpenSSL finds
+# it even if a build looks for certificates in a folder this image does not have.
 ENV PUID=1000 \
     PGID=1000 \
     UMASK=0000 \
     SNAPPIER_VERSION=stable \
     COMSKIP_PATH=/usr/local/bin/comskip \
     COMSKIP_INI=/usr/local/etc/comskip.ini \
-    COMSKIP_THREADS=4
+    COMSKIP_THREADS=4 \
+    SNAPPIER_RECORDING_SILENCE_SECONDS=30 \
+    SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 
 WORKDIR /opt
 EXPOSE 8000
