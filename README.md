@@ -47,8 +47,12 @@ TV guide. This image runs it in Docker on `amd64` and `arm64`.
 - **You choose the Snappier Server build at runtime.** `SNAPPIER_VERSION` takes `stable`, `beta` or an exact release
   (2.0.7 or newer). The build is downloaded at start, checked against the publisher's minisign signature, and cached.
   If the download site is down, the last verified build starts. Releases older than 2.0.7 are refused.
-- **Debian 13 (trixie) slim base.** Jellyfin's FFmpeg 8 (`jellyfin-ffmpeg8`) is the only FFmpeg in the image and is
-  updated with every image build. Comskip is built from upstream source against Jellyfin's FFmpeg.
+- **Debian 13 (trixie) slim base.**
+- **The newest FFmpeg in every image build.** Each build downloads the newest FFmpeg published by
+  [BtbN](https://github.com/BtbN/FFmpeg-Builds), the project that FFmpeg's own
+  [download page](https://ffmpeg.org/download.html) links to, and verifies its checksum. It is the `gpl-shared` package
+  of FFmpeg's current development version, for both `amd64` and `arm64`, and the only FFmpeg in the image. Comskip is
+  built from upstream source against it.
 - **GPU support for Intel, AMD and NVIDIA.** Video encodes go to Quick Sync (Intel), VA-API (AMD) or NVENC (NVIDIA).
   Each encoder is tested once with a single frame, and an encode the GPU cannot do stays on the CPU. Comskip decodes
   with Quick Sync on Intel and NVDEC on NVIDIA; a GPU scan that fails is run again on the CPU. On AMD, Comskip runs on
@@ -62,6 +66,9 @@ TV guide. This image runs it in Docker on `amd64` and `arm64`.
   If that fails, it runs once more with the audio re-encoded to AAC and every other stream copied, keeping audio and
   video in sync. Free disk space is checked against the recording's size before starting, and half-written files are
   removed. Provider logins in the command lines are masked in `logs/ffmpeg_wrapper.log`.
+  The new file replaces nothing until it is checked: it must hold the video and the sound of the whole recording and be
+  written to the disk. If anything cannot be checked, the conversion counts as failed and the original `.ts` stays.
+  Details are in `logs/ffmpeg_wrapper.log`.
 - **Not root.** The server runs as `PUID`:`PGID` (default `1000`:`1000`). At every start, ownership in the data folder
   is checked and fixed, then a write test runs. The user joins the group that owns `/dev/dri`.
 - **Closed by default.** The port is published only on `127.0.0.1` until you set `HOST_IP`. This matters because
@@ -71,9 +78,14 @@ TV guide. This image runs it in Docker on `amd64` and `arm64`.
 - **Clean `docker logs`.** Each start prints one short summary (user and permissions, Snappier Server version and
   update status, the address to connect to), and health check lines and per-provider guide fetch lines are filtered
   out of the server's output.
-- **Monthly rebuilds** on the 1st of each month, without a build cache and with every package upgraded. Nothing is
-  pinned below a major version. Build-time tests fail the build if the wrappers, the helpers or the start-up script
-  misbehave.
+- **Fewer split recordings.** Many IPTV providers send live TV in lumps, with normal pauses of 10 to 20 seconds. This
+  image lets a recording wait 30 seconds, instead of 10, before Snappier Server (2.0.8 and newer) reconnects and starts
+  a new file. See [Troubleshooting](#troubleshooting).
+- **Monthly rebuilds** on the 1st of each month, without a build cache, with the newest FFmpeg, packages and sources.
+  Build-time tests fail the build if the wrappers, the helpers or the start-up script misbehave.
+- **Every image is tested before it is published.** The finished image must start Snappier Server, its web page must
+  answer, and a test recording must work, on both `amd64` and `arm64`. If anything fails, nothing is published and
+  `latest` stays as it was.
 
 ---
 
@@ -142,6 +154,7 @@ services:
       TZ: "${TZ:-UTC}" # Your time zone, for example America/New_York. Recording times follow it. Left alone it is UTC
       PUID: "${PUID:-1000}" # The user Snappier Server runs as and that owns its files. Left alone it is 1000, the first user on most Linux systems. Unraid is 99
       PGID: "${PGID:-1000}" # The group that goes with PUID. Left alone it is 1000. Unraid is 100
+      SNAPPIER_RECORDING_SILENCE_SECONDS: "${SNAPPIER_RECORDING_SILENCE_SECONDS:-30}" # Seconds a live recording's file may stop growing before Snappier Server reconnects and carries on in a new file (.part2, .part3 ...). Left alone it is 30, because many providers normally pause for 10 to 20 seconds. Leave it unless you really need to change it. Needs Snappier Server 2.0.8 or newer
       # ── NVIDIA GPU ──────────────────────────────────────────────────────────
       # Only with DOCKER_RUNTIME=nvidia and the NVIDIA Container Toolkit on the host.
       NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-void}" # Which NVIDIA GPU the container gets: all, or one GPU's UUID from nvidia-smi -L. Left alone it is void (no GPU)
@@ -493,10 +506,21 @@ SNAPPIER_API_TOKEN=
 
 
 # ----- SNAPPIER_RECORDING_SILENCE_SECONDS ------------------------------------------------------------
-# Seconds without data from your provider before a recording reconnects and continues in a new part.
-# Read by Snappier Server itself.
-# Default: 10
-#SNAPPIER_RECORDING_SILENCE_SECONDS=10
+# How many seconds a live recording's file may stop growing before Snappier Server reconnects.
+# The server looks at the file every 2 seconds. When it has not grown for this many seconds, the
+# server closes the connection, opens a new one and carries on in a new file
+# (name.part2, name.part3 ...).
+# Why 30: IPTV providers differ. Some send live TV in a steady stream, others in lumps with normal
+# pauses of 10 to 20 seconds. This image uses 30 so that a recording from either kind stays in one
+# file. Snappier Server's standard value is 10, which suits a steady stream and notices a lost
+# channel sooner.
+#   lower   a channel that is really gone is noticed sooner, but normal pauses can split a recording.
+#   higher  longer pauses stay in one file, but a channel that is really gone is noticed later, so
+#           more of the show can be missing. At 30 it is noticed about 20 seconds later than at 10.
+# Leave this at 30 unless you really need to change it.
+# Read by Snappier Server itself, 2.0.8 and newer. 2.0.7 ignores it.
+# Default: 30
+#SNAPPIER_RECORDING_SILENCE_SECONDS=30
 
 
 # #####################################################################################################
@@ -720,6 +744,7 @@ services:
       TZ: "${TZ:-UTC}" # Your time zone, for example America/New_York. Recording times follow it. Left alone it is UTC
       PUID: "${PUID:-1000}" # The user Snappier Server runs as and that owns its files. Left alone it is 1000, the first user on most Linux systems. Unraid is 99
       PGID: "${PGID:-1000}" # The group that goes with PUID. Left alone it is 1000. Unraid is 100
+      SNAPPIER_RECORDING_SILENCE_SECONDS: "${SNAPPIER_RECORDING_SILENCE_SECONDS:-30}" # Seconds a live recording's file may stop growing before Snappier Server reconnects and carries on in a new file (.part2, .part3 ...). Left alone it is 30, because many providers normally pause for 10 to 20 seconds. Leave it unless you really need to change it. Needs Snappier Server 2.0.8 or newer
       # ── NVIDIA GPU ──────────────────────────────────────────────────────────
       # Only with DOCKER_RUNTIME=nvidia and the NVIDIA Container Toolkit on the host.
       NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-void}" # Which NVIDIA GPU the container gets: all, or one GPU's UUID from nvidia-smi -L. Left alone it is void (no GPU)
@@ -1190,10 +1215,21 @@ SNAPPIER_API_TOKEN=
 
 
 # ----- SNAPPIER_RECORDING_SILENCE_SECONDS ------------------------------------------------------------
-# Seconds without data from your provider before a recording reconnects and continues in a new part.
-# Read by Snappier Server itself.
-# Default: 10
-#SNAPPIER_RECORDING_SILENCE_SECONDS=10
+# How many seconds a live recording's file may stop growing before Snappier Server reconnects.
+# The server looks at the file every 2 seconds. When it has not grown for this many seconds, the
+# server closes the connection, opens a new one and carries on in a new file
+# (name.part2, name.part3 ...).
+# Why 30: IPTV providers differ. Some send live TV in a steady stream, others in lumps with normal
+# pauses of 10 to 20 seconds. This image uses 30 so that a recording from either kind stays in one
+# file. Snappier Server's standard value is 10, which suits a steady stream and notices a lost
+# channel sooner.
+#   lower   a channel that is really gone is noticed sooner, but normal pauses can split a recording.
+#   higher  longer pauses stay in one file, but a channel that is really gone is noticed later, so
+#           more of the show can be missing. At 30 it is noticed about 20 seconds later than at 10.
+# Leave this at 30 unless you really need to change it.
+# Read by Snappier Server itself, 2.0.8 and newer. 2.0.7 ignores it.
+# Default: 30
+#SNAPPIER_RECORDING_SILENCE_SECONDS=30
 
 
 # #####################################################################################################
@@ -1258,7 +1294,7 @@ HTTPPROXY=off
 
 
 # #####################################################################################################
-# PART 9: EXPERIMENTAL AND UNSUPPORTED: recording stitcher (optional, off)
+# PART 13: EXPERIMENTAL AND UNSUPPORTED: recording stitcher (optional, off)
 # #####################################################################################################
 
 # !!! EXPERIMENTAL AND UNSUPPORTED. CAN CORRUPT OR DESTROY RECORDINGS. USE AT YOUR OWN RISK. !!!
@@ -1308,7 +1344,7 @@ There are two separate things to keep current:
 | What | How to update |
 |---|---|
 | **Snappier Server** | Restart the container: `docker compose restart`. It downloads the newest release on your `SNAPPIER_VERSION` channel, or keeps the cached one if nothing is newer. |
-| **The image** (Debian, FFmpeg, Comskip, scripts) | `docker compose pull && docker compose up -d`. A new image is built on the 1st of each month. |
+| **The image** (Debian, FFmpeg, Comskip, scripts) | `docker compose pull && docker compose up -d`. A new image is built on the 1st of each month with the newest FFmpeg, packages and sources. It is published only if it passes its tests on both `amd64` and `arm64`; otherwise `latest` stays as it was. |
 
 ### Update channels and changelogs
 
@@ -1385,7 +1421,7 @@ token of your choice; it is then written into `config.json` at every start.
   CPU.
 - NVIDIA needs the NVIDIA driver and the
   [NVIDIA Container Toolkit](https://docs.nvidia.com/datacenter/cloud-native/container-toolkit/latest/install-guide.html)
-  on the host. The Intel and AMD drivers come with Jellyfin's FFmpeg.
+  on the host. The Intel and AMD drivers are Debian's packages and are already in the image.
 - If detection guesses wrong, set `SNAPPIER_GPU` to `intel`, `amd`, `nvidia` or `none` in `.env`. `none` keeps
   everything on the CPU.
 - If the host has more than one render node, set `SNAPPIER_GPU_NODE` to the one to use, for example
@@ -1505,6 +1541,35 @@ Look at the `Snappier Server version` part:
   not used. Try again later.
 - `ERROR: ... is missing or not executable` under `Data and settings`: the server program was not installed; the lines
   above it say why.
+
+</details>
+
+<details>
+<summary>A recording is split into many parts</summary>
+
+Snappier Server looks at a live recording's file every 2 seconds. When the file has not grown for
+`SNAPPIER_RECORDING_SILENCE_SECONDS`, it closes the connection, opens a new one and carries on in a new file
+(`name.part2`, `name.part3` and so on).
+
+This image sets the value to `30`. IPTV providers differ: some send live TV in a steady stream, others in lumps with
+normal pauses of 10 to 20 seconds. With `30`, a recording from either kind stays in one file. Snappier Server's standard
+value is `10`, which suits a steady stream and notices a lost channel about 20 seconds sooner.
+
+- **Check the value in effect:**
+
+  ```bash
+  docker exec snappier-server printenv SNAPPIER_RECORDING_SILENCE_SECONDS
+  ```
+
+  It should print `30`. If it prints nothing, the image is older than this setting: run
+  `docker compose pull && docker compose up -d`. If it prints another number, that number is set in your `.env`.
+- **Check the Snappier Server version.** 2.0.8 and newer use the setting; 2.0.7 ignores it. The version is on the
+  `Installed:` line at the top of `docker logs snappier-server`.
+- **Some parts are expected.** A recording always carries on in a new file after a restart of the server or the
+  container, and after an outage longer than this setting.
+- **If a recording is still split often** with `30` in effect and no restarts or outages, your provider may pause for
+  longer. Set a higher number in `.env`, for example `SNAPPIER_RECORDING_SILENCE_SECONDS=45`, and run
+  `docker compose up -d`. Otherwise leave it at the default.
 
 </details>
 
@@ -1638,8 +1703,10 @@ docker build -t ghcr.io/mackid1993/snappier-server:latest .
 docker compose up -d
 ```
 
-Compose uses your image as long as you do not run `docker compose pull`. The build installs the newest
-`jellyfin-ffmpeg8` from Jellyfin's apt repository, compiles upstream Comskip against it, and runs the build-time tests.
+Compose uses your image as long as you do not run `docker compose pull`. The build downloads the
+newest FFmpeg build from [BtbN](https://github.com/BtbN/FFmpeg-Builds), verifies its checksum, compiles upstream Comskip
+against it, and runs the build-time tests. When you build again later, add `--pull --no-cache` to `docker build`, so
+Docker fetches the newest FFmpeg and packages instead of reusing the ones from your last build.
 
 </details>
 
@@ -1709,7 +1776,7 @@ Defaults apply when a line is empty or missing. Every variable in `.env` reaches
 | `SNAPPIER_GPU` | detected | `intel`, `amd`, `nvidia` or `none`, if GPU detection guesses wrong. |
 | `SNAPPIER_GPU_NODE` | first matching render node | The `/dev/dri/renderD*` node to use when there are several. |
 | `REMUX_AUDIO_BITRATE` | `384k` | AAC bitrate for the second conversion run, used only when copying a recording's audio into `.mkv` fails and the audio is re-encoded. If it is not set, the older name `CATCHUP_AUDIO_BITRATE` is read. A value that is not a bitrate (such as `192k`, `384k` or `256000`) falls back to `384k`, with a line in `logs/ffmpeg_wrapper.log`. |
-| `SNAPPIER_RECORDING_SILENCE_SECONDS` | `10` | Seconds without data from the provider before a recording reconnects and continues in a new part. Read by Snappier Server itself. |
+| `SNAPPIER_RECORDING_SILENCE_SECONDS` | `30` (Snappier Server's standard value is `10`) | Seconds a live recording's file may stop growing before Snappier Server reconnects and carries on in a new file (`.part2`, `.part3` and so on). Leave it at the default unless you really need to change it. Read by Snappier Server itself, 2.0.8 and newer; 2.0.7 ignores it. See "A recording is split into many parts" under [Troubleshooting](#troubleshooting). |
 
 **Experimental and unsupported** (not part of Snappier Server; not supported by its developer; see [Recording stitcher](#recording-stitcher-experimental-unsupported))
 
@@ -1749,7 +1816,7 @@ This repository is under the [MIT License](LICENSE). You are more than welcome t
 change whatever you like, remix it, redistribute it, build on it, under the terms of the MIT License.
 
 Snappier Server is under its own license. It is downloaded when the container starts and is not part of this
-repository. Third-party software in the image (Jellyfin's FFmpeg, Comskip and Debian packages) keeps its own licenses.
+repository. Third-party software in the image (FFmpeg, Comskip and Debian packages) keeps its own licenses.
 `/usr/share/doc/snappier-server/SOURCES` in the image records exactly what was built into it.
 
 ---
@@ -1759,6 +1826,6 @@ repository. Third-party software in the image (Jellyfin's FFmpeg, Comskip and De
 This image grew out of [RyDizz214's snappier-server-docker](https://github.com/RyDizz214/snappier-server-docker), the
 first Docker packaging of Snappier Server. Thank you to RyDizz214 for getting it started.
 
-Thanks also to [Jellyfin](https://github.com/jellyfin/jellyfin-ffmpeg) for jellyfin-ffmpeg,
+Thanks also to [FFmpeg](https://ffmpeg.org), [BtbN](https://github.com/BtbN/FFmpeg-Builds) for the FFmpeg builds,
 [Comskip](https://github.com/erikkaashoek/Comskip) by Erik Kaashoek, and [gluetun](https://github.com/qdm12/gluetun)
 by Quentin McGaw.
