@@ -88,16 +88,16 @@ jobs:
             org.opencontainers.image.version=${{ needs.prepare.outputs.version }}
             org.opencontainers.image.created=${{ needs.prepare.outputs.build_date }}
             org.opencontainers.image.revision=${{ github.sha }}
-          outputs: type=image,name=${{ needs.prepare.outputs.image }},push-by-digest=true,name-canonical=true,push=${{ env.PUBLISH }}
+          # A branch that does not publish loads the image into the runner instead, for the smoke test below.
+          outputs: ${{ env.PUBLISH == 'true' && format('type=image,name={0},push-by-digest=true,name-canonical=true,push=true', needs.prepare.outputs.image) || 'type=docker,name=snappier-smoke:local' }}
           provenance: false
           sbom: false
 
       # Nothing is tagged until this passes on both architectures: the image has only a digest so far, and the
       # merge job, which moves "latest", needs this job. A failed run leaves "latest" as it was.
       - name: Smoke test (start Snappier Server, stable and beta, and record)
-        if: env.PUBLISH == 'true'
         timeout-minutes: 15
-        run: bash .github/scripts/smoke.sh "${{ needs.prepare.outputs.image }}@${{ steps.build.outputs.digest }}"
+        run: bash .github/scripts/smoke.sh "${{ env.PUBLISH == 'true' && format('{0}@{1}', needs.prepare.outputs.image, steps.build.outputs.digest) || 'snappier-smoke:local' }}"
 
       - name: Export digest
         if: env.PUBLISH == 'true'

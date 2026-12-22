@@ -1,15 +1,18 @@
 ########################################
 # Snappier Server, build chosen at runtime
 #
-# Debian 13 (trixie) slim with Jellyfin's FFmpeg 8 as the image's only FFmpeg.
-# Comskip is built from upstream Comskip and runs on Jellyfin's FFmpeg
+# Debian 13 (trixie) slim with FFmpeg 9 as the image's only FFmpeg. It is built
+# from FFmpeg's own source, at the head of its newest 9.x release branch, so every
+# image build picks up that branch's fixes. The Snappier Server desktop app
+# carries FFmpeg 9 too.
+# Comskip is built from upstream Comskip and runs on the same FFmpeg
 # libraries. The Snappier Server CLI is not baked in: at container start
 # snappier-select.sh installs the build named by SNAPPIER_VERSION
 # (stable | beta | an exact release) and verifies its minisign signature.
 ########################################
 
 ########################################
-# Stage 1: Build Comskip against Jellyfin's FFmpeg
+# Stage 1: Build FFmpeg 9, and Comskip against it
 ########################################
 FROM debian:trixie-slim AS comskip-build
 
@@ -17,51 +20,56 @@ ARG DEBIAN_FRONTEND=noninteractive
 
 RUN apt-get update && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends \
-      ca-certificates curl gnupg git patch \
-      build-essential autoconf automake libtool pkg-config libargtable2-dev \
+      ca-certificates curl git \
+      build-essential autoconf automake libtool nasm pkg-config libargtable2-dev \
+      libssl-dev zlib1g-dev libbz2-dev liblzma-dev libxml2-dev \
+      libx264-dev libx265-dev libvpx-dev libdav1d-dev libsvtav1enc-dev \
+      libopus-dev libmp3lame-dev libvorbis-dev libass-dev libfreetype-dev libfontconfig-dev libzvbi-dev \
+      libva-dev libdrm-dev $([ "$(dpkg --print-architecture)" = amd64 ] && echo libvpl-dev) \
  && rm -rf /var/lib/apt/lists/*
 
-# Jellyfin's apt repository, signed with Jellyfin's key. The key file is copied
-# into the final image so it can install the same package.
-RUN mkdir -p /etc/apt/keyrings \
- && curl -fsSL https://repo.jellyfin.org/jellyfin_team.gpg.key | gpg --dearmor -o /etc/apt/keyrings/jellyfin.gpg \
- && echo "deb [signed-by=/etc/apt/keyrings/jellyfin.gpg] https://repo.jellyfin.org/debian trixie main" > /etc/apt/sources.list.d/jellyfin.list \
- && apt-get update && apt-get install -y --no-install-recommends jellyfin-ffmpeg8 \
- && rm -rf /var/lib/apt/lists/*
-
-# Jellyfin ships FFmpeg's libraries but not the header files a program needs to
-# be compiled against them. They come from Jellyfin's own source at the tag of
-# the installed package, with Jellyfin's patches applied, so they match the
-# libraries exactly. Only the headers are installed; FFmpeg is not compiled.
-# pkg-config files point Comskip's build at Jellyfin's library folder.
+# FFmpeg: the newest release branch of major version 9 (release/9.0, 9.1, ...). GPL build; nothing in it
+# forbids redistribution (no --enable-nonfree). Quick Sync is for Intel, so only the amd64 build has it. NVIDIA's header files come from FFmpeg's nv-codec-headers.
 RUN set -eux; \
-  JF="$(dpkg-query -W -f='${Version}' jellyfin-ffmpeg8)"; TAG="v${JF%-*}"; \
-  echo "jellyfin-ffmpeg8 ${JF}, source tag ${TAG}"; \
-  git clone -q --depth=1 --branch "${TAG}" https://github.com/jellyfin/jellyfin-ffmpeg.git /tmp/jf; \
-  cd /tmp/jf; \
-  while read -r p; do case "$p" in ''|'#'*) continue ;; esac; patch -s -p1 < "debian/patches/$p"; done < debian/patches/series; \
-  ./configure --prefix=/opt/jf --disable-everything --disable-programs --disable-doc --disable-x86asm --enable-gpl --enable-version3 > /dev/null; \
-  make install-headers > /dev/null; \
-  mkdir -p /opt/jf/lib/pkgconfig; \
-  for l in avutil avcodec avformat swscale; do \
-    v="$(/usr/lib/jellyfin-ffmpeg/ffmpeg -hide_banner -version | awk -v l="lib$l" '$1==l {gsub(/ /,""); split($0,a,"/"); sub("lib[a-z]+","",a[1]); print a[1]}')"; \
-    [ -n "$v" ]; \
-    printf 'Name: lib%s\nDescription: Jellyfin FFmpeg lib%s\nVersion: %s\nLibs: -L/usr/lib/jellyfin-ffmpeg/lib -l%s\nCflags: -I/opt/jf/include\n' "$l" "$l" "$v" "$l" > "/opt/jf/lib/pkgconfig/lib$l.pc"; \
-  done; \
   mkdir -p /usr/local/share/snappier-server; \
-  printf '%-16s %-15s %s %s\n' "FFmpeg" "GPL-3.0+" "https://github.com/jellyfin/jellyfin-ffmpeg" "jellyfin-ffmpeg8 ${JF} (Debian package, tag ${TAG})" > /usr/local/share/snappier-server/SOURCES
+  git clone -q --depth=1 https://github.com/FFmpeg/nv-codec-headers.git /tmp/nv; make -s -C /tmp/nv PREFIX=/usr/local install; \
+  BRANCH="$(git ls-remote --heads https://github.com/FFmpeg/FFmpeg.git 'release/9.*' | sed 's#.*refs/heads/##' | sort -V | tail -1)"; \
+  [ -n "$BRANCH" ]; \
+  git clone -q --depth=1 --branch "$BRANCH" https://github.com/FFmpeg/FFmpeg.git /tmp/ffmpeg; \
+  cd /tmp/ffmpeg; \
+  QSV=''; QSV_ENCODER=''; if [ "$(dpkg --print-architecture)" = amd64 ]; then QSV=--enable-libvpl; QSV_ENCODER=h264_qsv; fi; \
+  ./configure --prefix=/opt/ffmpeg --extra-ldflags='-Wl,-rpath,/opt/ffmpeg/lib' \
+    --enable-gpl --enable-version3 --enable-shared --disable-static --disable-doc --disable-debug --disable-ffplay \
+    --enable-openssl --enable-libxml2 --enable-libx264 --enable-libx265 --enable-libvpx --enable-libdav1d --enable-libsvtav1 \
+    --enable-libopus --enable-libmp3lame --enable-libvorbis --enable-libass --enable-libfreetype --enable-libfontconfig --enable-libzvbi \
+    --enable-libdrm --enable-vaapi $QSV --enable-ffnvcodec --enable-nvenc --enable-nvdec --enable-cuvid \
+    || { tail -40 ffbuild/config.log; exit 1; }; \
+  make -s -j"$(nproc)"; make -s install; \
+  /opt/ffmpeg/bin/ffmpeg -hide_banner -version | head -1; \
+  for e in libx264 libx265 aac h264_vaapi h264_nvenc $QSV_ENCODER; do /opt/ffmpeg/bin/ffmpeg -hide_banner -encoders 2>/dev/null | grep -q " $e " || { echo "FFmpeg was built without $e"; exit 1; }; done; \
+  printf '%-16s %-15s %s %s\n' "FFmpeg" "GPL-3.0+" "https://github.com/FFmpeg/FFmpeg" "$BRANCH commit $(git rev-parse HEAD), unmodified" > /usr/local/share/snappier-server/SOURCES; \
+  printf '%-16s %-15s %s %s\n' "nv-codec-headers" "MIT" "https://github.com/FFmpeg/nv-codec-headers" "commit $(git -C /tmp/nv rev-parse HEAD), headers only" >> /usr/local/share/snappier-server/SOURCES; \
+  rm -rf /tmp/ffmpeg /tmp/nv
 
-# Upstream Comskip (master), unchanged, linked to Jellyfin's libraries.
+# Upstream Comskip (master), unchanged, linked to that FFmpeg's libraries.
 RUN set -eux; \
   git clone -q --depth=1 https://github.com/erikkaashoek/Comskip.git /tmp/comskip; \
   cd /tmp/comskip; ./autogen.sh > /dev/null; \
-  PKG_CONFIG_PATH=/opt/jf/lib/pkgconfig LDFLAGS="-Wl,-rpath,/usr/lib/jellyfin-ffmpeg/lib" ./configure > /dev/null; \
+  PKG_CONFIG_PATH=/opt/ffmpeg/lib/pkgconfig LDFLAGS="-Wl,-rpath,/opt/ffmpeg/lib" ./configure > /dev/null; \
   make -j"$(nproc)" comskip > /dev/null; \
   install -m 0755 comskip /usr/local/bin/comskip; \
   ldd /usr/local/bin/comskip | grep -E 'libav|libsw'; \
   ! ldd /usr/local/bin/comskip | grep -q 'not found'; \
-  ! ldd /usr/local/bin/comskip | grep -E 'libav|libsw' | grep -vq /usr/lib/jellyfin-ffmpeg/lib/; \
+  ! ldd /usr/local/bin/comskip | grep -E 'libav|libsw' | grep -vq /opt/ffmpeg/lib/; \
   printf '%-16s %-15s %s %s\n' "Comskip" "GPL-2.0+" "https://github.com/erikkaashoek/Comskip" "commit $(git rev-parse HEAD), unmodified" >> /usr/local/share/snappier-server/SOURCES
+
+# The Debian packages these programs need at run time, read from the programs themselves, for the final image.
+RUN set -eux; \
+  { ldd /usr/local/bin/comskip; for f in /opt/ffmpeg/bin/* /opt/ffmpeg/lib/*.so; do ldd "$f"; done; } \
+    | awk '$3 ~ /^\// && $3 !~ /^\/opt\/ffmpeg/ {print $3}' | sort -u | while read -r l; do dpkg -S "$(readlink -f "$l")" 2>/dev/null || dpkg -S "$l" 2>/dev/null || dpkg -S "/usr$l"; done \
+    | sed 's/:.*//' | sort -u > /usr/local/share/snappier-server/packages; \
+  [ "$(wc -l < /usr/local/share/snappier-server/packages)" -gt 10 ]; cat /usr/local/share/snappier-server/packages; \
+  rm -rf /opt/ffmpeg/include /opt/ffmpeg/lib/pkgconfig /opt/ffmpeg/share
 
 ########################################
 # Stage 2: Final image
@@ -79,21 +87,25 @@ LABEL org.opencontainers.image.source="https://github.com/mackid1993/snappier-se
 LABEL org.opencontainers.image.version="${VERSION}"
 LABEL org.opencontainers.image.created="${BUILD_DATE}"
 
-COPY --from=comskip-build /etc/apt/keyrings/jellyfin.gpg /etc/apt/keyrings/jellyfin.gpg
-RUN apt-get update && apt-get upgrade -y \
+COPY --from=comskip-build /usr/local/share/snappier-server/packages /tmp/packages
+# Intel's video driver is in Debian's non-free section and exists for amd64 only.
+RUN sed -i 's/^Components: main$/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources \
+ && apt-get update && apt-get upgrade -y \
  && apt-get install -y --no-install-recommends \
       ca-certificates curl jq unzip minisign tini tzdata procps libstdc++6 libargtable2-0 gosu \
- && echo "deb [signed-by=/etc/apt/keyrings/jellyfin.gpg] https://repo.jellyfin.org/debian trixie main" > /etc/apt/sources.list.d/jellyfin.list \
- && apt-get update && apt-get install -y --no-install-recommends jellyfin-ffmpeg8 \
- && rm -rf /var/lib/apt/lists/*
+      mesa-va-drivers $(cat /tmp/packages) \
+      $([ "$(dpkg --print-architecture)" = amd64 ] && echo intel-media-va-driver-non-free i965-va-driver libmfx-gen1.2) \
+ && rm -rf /var/lib/apt/lists/* /tmp/packages
 # NVIDIA: the NVIDIA Container Toolkit injects the driver when the container
-# runs with runtime: nvidia. Intel and AMD drivers come with Jellyfin's FFmpeg.
+# runs with runtime: nvidia. The Intel and AMD drivers are Debian's packages above.
 ENV NVIDIA_VISIBLE_DEVICES=void \
     NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
 
-# FFmpeg: Jellyfin's, behind this image's wrapper.
-RUN ln -s /usr/lib/jellyfin-ffmpeg/ffmpeg /usr/bin/ffmpeg.real \
- && ln -s /usr/lib/jellyfin-ffmpeg/ffprobe /usr/bin/ffprobe \
+# FFmpeg 9, behind this image's wrapper.
+COPY --from=comskip-build /opt/ffmpeg /opt/ffmpeg
+RUN ln -s /opt/ffmpeg/bin/ffmpeg /usr/bin/ffmpeg.real \
+ && ln -s /opt/ffmpeg/bin/ffprobe /usr/bin/ffprobe \
+ && ! ldd /opt/ffmpeg/bin/ffmpeg | grep -q 'not found' \
  && /usr/bin/ffmpeg.real -hide_banner -version | head -1
 COPY ffmpeg-wrapper.sh /usr/local/bin/ffmpeg
 COPY scripts/gpu.sh /usr/local/lib/snappier/gpu.sh
