@@ -511,12 +511,11 @@ SNAPPIER_API_TOKEN=
 # server closes the connection, opens a new one and carries on in a new file
 # (name.part2, name.part3 ...).
 # Why 30: IPTV providers differ. Some send live TV in a steady stream, others in lumps with normal
-# pauses of 10 to 20 seconds. This image uses 30 so that a recording from either kind stays in one
-# file. Snappier Server's standard value is 10, which suits a steady stream and notices a lost
-# channel sooner.
+# pauses of 10 to 20 seconds. This image uses 30 to cover as many providers as possible, so that a
+# recording from either kind stays in one file.
 #   lower   a channel that is really gone is noticed sooner, but normal pauses can split a recording.
 #   higher  longer pauses stay in one file, but a channel that is really gone is noticed later, so
-#           more of the show can be missing. At 30 it is noticed about 20 seconds later than at 10.
+#           more of the show can be missing.
 # Leave this at 30 unless you really need to change it.
 # Read by Snappier Server itself, 2.0.8 and newer. 2.0.7 ignores it.
 # Default: 30
@@ -1220,12 +1219,11 @@ SNAPPIER_API_TOKEN=
 # server closes the connection, opens a new one and carries on in a new file
 # (name.part2, name.part3 ...).
 # Why 30: IPTV providers differ. Some send live TV in a steady stream, others in lumps with normal
-# pauses of 10 to 20 seconds. This image uses 30 so that a recording from either kind stays in one
-# file. Snappier Server's standard value is 10, which suits a steady stream and notices a lost
-# channel sooner.
+# pauses of 10 to 20 seconds. This image uses 30 to cover as many providers as possible, so that a
+# recording from either kind stays in one file.
 #   lower   a channel that is really gone is noticed sooner, but normal pauses can split a recording.
 #   higher  longer pauses stay in one file, but a channel that is really gone is noticed later, so
-#           more of the show can be missing. At 30 it is noticed about 20 seconds later than at 10.
+#           more of the show can be missing.
 # Leave this at 30 unless you really need to change it.
 # Read by Snappier Server itself, 2.0.8 and newer. 2.0.7 ignores it.
 # Default: 30
@@ -1551,9 +1549,9 @@ Snappier Server looks at a live recording's file every 2 seconds. When the file 
 `SNAPPIER_RECORDING_SILENCE_SECONDS`, it closes the connection, opens a new one and carries on in a new file
 (`name.part2`, `name.part3` and so on).
 
-This image sets the value to `30`. IPTV providers differ: some send live TV in a steady stream, others in lumps with
-normal pauses of 10 to 20 seconds. With `30`, a recording from either kind stays in one file. Snappier Server's standard
-value is `10`, which suits a steady stream and notices a lost channel about 20 seconds sooner.
+IPTV providers differ: some send live TV in a steady stream, others in lumps with normal pauses of 10 to 20 seconds. This
+image sets the value to `30` to cover as many providers as possible, so that a recording from either kind stays in one
+file. A channel that is really gone is noticed after the same time.
 
 - **Check the value in effect:**
 

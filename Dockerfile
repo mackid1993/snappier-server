@@ -174,7 +174,7 @@ RUN bash /tmp/tests/comskip-wrapper.test.sh /usr/local/bin/comskip \
 # to Comskip); set it in .env to change it.
 # SNAPPIER_RECORDING_SILENCE_SECONDS is Snappier Server's own setting: how long a
 # recording may receive nothing before the server continues it in a new part. The
-# standard value is 10; 30 also suits providers that normally pause for 10 to 20 seconds.
+# IPTV providers differ, and many normally pause for 10 to 20 seconds; 30 covers them.
 # SSL_CERT_FILE names Debian's certificate bundle, so FFmpeg's built-in OpenSSL finds
 # it even if a build looks for certificates in a folder this image does not have.
 ENV PUID=1000 \
