@@ -13,8 +13,7 @@
 # DESTROY RECORDINGS even when checks pass, and deletes original pieces after checks. Keep backups. It is NOT
 # part of Snappier Server (see the README).
 # Test-only overrides (tests/entrypoint.test.sh): ENTRYPOINT_TEST_DATA_DIR,
-# ENTRYPOINT_TEST_CONFIG, ENTRYPOINT_TEST_SERVER, ENTRYPOINT_TEST_COMSKIP, ENTRYPOINT_TEST_STITCH,
-# ENTRYPOINT_TEST_LIVE_PATIENCE.
+# ENTRYPOINT_TEST_CONFIG, ENTRYPOINT_TEST_SERVER, ENTRYPOINT_TEST_COMSKIP, ENTRYPOINT_TEST_STITCH.
 
 set -euo pipefail
 
@@ -230,23 +229,11 @@ item "Program:" "$SERVER_BIN"
 item "Listening on:" "$SERVER_HOST:$SERVER_PORT inside the container"
 printf '%s\n' "$RULE"
 
-# TEMPORARY: lets a live TV channel pause longer before the server reconnects (see the script). It is checked
-# first; a server version it does not fit is started without it.
-LIVE_PATIENCE="${ENTRYPOINT_TEST_LIVE_PATIENCE:-/opt/scripts/live_patience.js}"
-SERVER_REAL="$(readlink -f -- "$SERVER_BIN")"
-shim=()
-if [[ -f "$LIVE_PATIENCE" ]] && LIVE_PATIENCE_SELFTEST=1 PKG_EXECPATH="$SERVER_REAL" \
-     timeout 30 "$SERVER_REAL" "$LIVE_PATIENCE" > /dev/null 2>&1 < /dev/null; then
-  export PKG_EXECPATH="$SERVER_REAL"
-  SERVER_BIN="$SERVER_REAL"
-  shim=("$LIVE_PATIENCE")
-fi
-
 # Keep the original stdout and stderr for the filters, send the server's output through
 # them, and close the spare descriptors in the server. Each filter gets its own output
 # explicitly, so neither holds the other's pipe open.
 exec {orig_out}>&1 {orig_err}>&2
 exec > >(output_filter "$orig_out") 2> >(output_filter "$orig_err")
-exec "$SERVER_BIN" ${shim[@]+"${shim[@]}"} -p "$SERVER_PORT" -h "$SERVER_HOST" \
+exec "$SERVER_BIN" -p "$SERVER_PORT" -h "$SERVER_HOST" \
   --recordings "$DATA_DIR/Recordings" --movies "$DATA_DIR/Movies" --series "$DATA_DIR/TVSeries" \
   "$@" {orig_out}>&- {orig_err}>&-
