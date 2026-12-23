@@ -1,7 +1,7 @@
 ########################################
 # Snappier Server, build chosen at runtime
 #
-# Debian 13 (trixie) slim with one FFmpeg: the newest build that BtbN publishes
+# TEST BRANCH: full Ubuntu 24.04 instead of Debian 13 slim, with one FFmpeg: the newest build that BtbN publishes
 # (https://github.com/BtbN/FFmpeg-Builds), downloaded at every image build and
 # checked against the checksums of the same release. No version is pinned.
 # Comskip is built from upstream Comskip and runs on the same FFmpeg
@@ -13,7 +13,7 @@
 ########################################
 # Stage 1: Download FFmpeg, and build Comskip against it
 ########################################
-FROM debian:trixie-slim AS comskip-build
+FROM ubuntu:24.04 AS comskip-build
 
 ARG DEBIAN_FRONTEND=noninteractive
 
@@ -77,7 +77,7 @@ RUN set -eux; \
 ########################################
 # Stage 2: Final image
 ########################################
-FROM debian:trixie-slim AS final
+FROM ubuntu:24.04 AS final
 
 ARG DEBIAN_FRONTEND=noninteractive
 ARG BUILD_DATE
@@ -94,9 +94,12 @@ LABEL org.opencontainers.image.created="${BUILD_DATE}"
 # does not list them. Debian's libva and FFmpeg's Quick Sync loader both search Debian's own driver folders.
 # fontconfig-config supplies the font settings and a font for FFmpeg's text filters.
 # Intel's video driver is in Debian's non-free section and exists for amd64 only.
-RUN sed -i 's/^Components: main$/Components: main contrib non-free non-free-firmware/' /etc/apt/sources.list.d/debian.sources \
- && apt-get update && apt-get upgrade -y \
- && apt-get install -y --no-install-recommends \
+# unminimize puts back what Ubuntu leaves out of its container image; ubuntu-minimal and ubuntu-standard are
+# the package sets of a normal installation. Recommended packages are installed too.
+RUN apt-get update && apt-get upgrade -y \
+ && apt-get install -y unminimize && yes | unminimize \
+ && apt-get install -y \
+      ubuntu-minimal ubuntu-standard \
       ca-certificates curl jq unzip minisign tini tzdata procps libstdc++6 libargtable2-0 gosu \
       libva2 libva-drm2 libva-x11-2 libdrm2 libx11-6 fontconfig-config mesa-va-drivers \
       $([ "$(dpkg --print-architecture)" = amd64 ] && echo intel-media-va-driver-non-free i965-va-driver libmfx-gen1.2) \

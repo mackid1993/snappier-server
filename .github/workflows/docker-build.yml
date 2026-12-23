@@ -13,8 +13,8 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  # Only main publishes (latest and a dated tag), and the stitch branch (the tag "stitch" only, for testing).
-  PUBLISH: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/stitch' }}
+  # Only main publishes (latest and a dated tag); the stitch and test branches publish only the tag of their own name.
+  PUBLISH: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/stitch' || github.ref == 'refs/heads/test' }}
 
 permissions: {}
 
@@ -132,7 +132,7 @@ jobs:
   merge:
     needs: [prepare, build]
     # Only after the build and the smoke test have passed on both architectures.
-    if: needs.build.result == 'success' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/stitch')
+    if: needs.build.result == 'success' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/stitch' || github.ref == 'refs/heads/test')
     permissions:
       packages: write
     runs-on: ubuntu-latest
@@ -171,7 +171,7 @@ jobs:
           if [[ "$GITHUB_REF" == refs/heads/main ]]; then
             TAGS=(latest "${{ needs.prepare.outputs.version }}")
           else
-            TAGS=(stitch)
+            TAGS=("${GITHUB_REF#refs/heads/}")
           fi
           docker buildx imagetools create "${TAGS[@]/#/--tag=${IMAGE}:}" "${SOURCES[@]}"
           # Read every tag back: it must hold exactly the two tested images.
