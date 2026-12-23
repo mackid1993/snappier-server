@@ -39,6 +39,8 @@ mkdir -p "$D" "$SRVDIR"
 cat > "$SRV" <<'EOF'
 #!/bin/bash
 R="${FAKE_DIR:?}"
+[[ -n "${LIVE_JOIN_SELFTEST:-}" ]] && exit "${FAKE_SELFTEST:-1}"
+echo "${PKG_EXECPATH:-}" > "$R/server.pkg"
 echo "$$" > "$R/server.pid"; pwd > "$R/server.cwd"
 printf '%s\n' "$@" > "$R/server.args"
 printf 'TZ=%s\nPKG_NODE_OPTIONS=%s\nNODE_OPTIONS=%s\nUV_V8_OPTIONS=%s\n' \
@@ -68,6 +70,7 @@ echo "GET /serverStats from the dashboard" >&2
 printf 'FAKE last line without newline'
 EOF
 chmod +x "$SRV"
+export ENTRYPOINT_TEST_LIVE_SHIM="$W/live_join.js"  # not there: the server starts plainly
 
 # Fake comskip_resume helper: records that it ran and its pid, prints a line, sleeps.
 cat > "$W/comskip_resume.sh" <<'EOF'
@@ -248,6 +251,16 @@ grep -q 'fake stitch output' "$D/logs/stitch.log" || fail "the stitcher's output
 grep -q 'fake stitch output' "$W/out" || fail "the stitcher's output does not reach the container log"
 sed -i '/^fake stitch output$/d' "$W/out"; ep_lines_ok "stitcher on"
 unset ENTRYPOINT_TEST_STITCH
+
+# 10. REMOVE WHEN FIXED: the live TV shim is used only when its own check passes, and passed first, before the server's arguments.
+echo '{}' > "$CFG"; : > "$W/live_join.js"
+FAKE_SELFTEST=1 run_ep
+[[ "$(head -n1 "$W/server.args")" == -p && -z "$(cat "$W/server.pkg")" ]] || fail "live shim: used although its check failed"
+export FAKE_SELFTEST=0; run_ep; unset FAKE_SELFTEST
+[[ "$(sed -n 1p "$W/server.args")" == "$W/live_join.js" && "$(sed -n 2p "$W/server.args")" == -p ]] || fail "live shim: arguments $(paste -sd' ' "$W/server.args")"
+[[ "$(cat "$W/server.pkg")" == "$(readlink -f "$SRV")" ]] || fail "live shim: PKG_EXECPATH is '$(cat "$W/server.pkg")'"
+ep_lines_ok "live shim"
+rm -f "$W/live_join.js"
 
 # 8. Missing server program: exit 1, an error, every line in the block layout.
 SERVER="$SRVDIR/not-there" run_ep
