@@ -144,11 +144,10 @@ SNAPPIER_VERSION=beta run_ep; sleep 0.5
 [[ ! -e "$W/helper.done" ]] && ! pgrep -f "$W/comskip_resume.sh" > /dev/null || fail "the comskip helper was started on 2.0.8-5"
 grep -qE 'Beta track: +Snappier Server 2\.0\.8-5 now does' "$W/out" || fail "the beta track is not logged"
 grep -qE 'Comskip resume: +off; Snappier Server 2\.0\.8-5 finishes' "$W/out" || fail "the log does not say why the helper is off"
-grep -qE 'Recording wait: +set by Snappier Server' "$W/out" || fail "the recording wait is not logged"
+grep -qE 'Recording wait: +set in Snappier Server' "$W/out" || fail "the recording wait is not logged"
 ep_lines_ok "built in"
-SNAPPIER_VERSION=stable SNAPPIER_RECORDING_SILENCE_SECONDS=45 run_ep
+SNAPPIER_VERSION=stable run_ep
 grep -q 'Beta track' "$W/out" && fail "the stable track is called beta"
-grep -qE 'Recording wait: +45 seconds from .env' "$W/out" || fail "a recording wait from .env is not logged"
 unset FAKE_BUILT_IN SNAPPIER_SERVER_VERSION
 
 # 2. Token written into an existing object: other keys, their order and permissions kept.

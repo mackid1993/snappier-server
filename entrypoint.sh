@@ -204,11 +204,7 @@ if [[ -f "$COMSKIP_RESUME" && -x "$COMSKIP_RESUME" ]]; then
       item "Beta track:" "$server now does some of this image's work itself:"
     fi
     item "Comskip resume:" "off; $server finishes interrupted scans itself"
-    if [[ -n "${SNAPPIER_RECORDING_SILENCE_SECONDS:-}" ]]; then
-      item "Recording wait:" "$SNAPPIER_RECORDING_SILENCE_SECONDS seconds from .env, unless one is saved in the dashboard"
-    else
-      item "Recording wait:" "set by Snappier Server (dashboard: Settings > Recordings)"
-    fi
+    item "Recording wait:" "set in Snappier Server's dashboard (Settings > Recordings)"
   else
     out="$DATA_DIR/logs/comskip_resume.log"
     if ! { : >> "$out"; } 2>/dev/null; then
