@@ -20,7 +20,7 @@ old(){ touch -d '10 minutes ago' "$@"; }
 : > "$R/never.mkv";                                       old "$R/never.mkv"    # never scanned
 : > "$R/gone.mkv"; : > "$R/gone.txt";                     old "$R/gone.mkv"     # interrupted, deleted later
 run(){ : > "$W/calls"; sed -e "s#/root/SnappierServer#$W/root/SnappierServer#g" "$SCRIPT" > "$W/s.sh"
-       COMSKIP_PATH="$W/fake-comskip" COMSKIP_RESUME_DELAY=0 SNAPPIER_SERVER_VERSION="${VERSION:-2.0.7-15}" bash "$W/s.sh" > /dev/null 2>&1; }
+       COMSKIP_PATH="$W/fake-comskip" COMSKIP_RESUME_DELAY=0 SNAPPIER_SERVER_VERSION="${FAKE_SERVER_VERSION:-2.0.7-15}" bash "$W/s.sh" > /dev/null 2>&1; }
 run
 grep -q 'cut.mkv' "$W/calls" || fail "the interrupted recording was not scanned again"
 grep -qE 'done.mkv|never.mkv' "$W/calls" && fail "a finished or never-scanned recording was scanned: $(cat "$W/calls")"
@@ -30,11 +30,11 @@ run
 grep -q gone.mkv "$R/.comskip-resume-done" && fail "a deleted recording stayed in the retried list"
 grep -q cut.mkv "$R/.comskip-resume-done" || fail "the retried list lost a recording that still exists"
 for v in 2.0.8-5 2.0.8-10 2.0.9-1 2.1.0 3.0.0-1; do
-  rm -f "$R/.comskip-resume-done"; VERSION=$v run
+  rm -f "$R/.comskip-resume-done"; FAKE_SERVER_VERSION=$v run
   [[ -s "$W/calls" ]] && fail "the helper scanned although Snappier Server $v does it itself"
 done
 for v in 2.0.7-15 2.0.8-1 2.0.8-4 unknown; do
-  rm -f "$R/.comskip-resume-done"; VERSION=$v run
+  rm -f "$R/.comskip-resume-done"; FAKE_SERVER_VERSION=$v run
   grep -q 'cut.mkv' "$W/calls" || fail "the helper did nothing on Snappier Server $v"
 done
 echo "comskip-resume test passed: interrupted scan retried once, finished and unscanned left alone, deleted dropped, off from 2.0.8-5"
