@@ -13,8 +13,7 @@
 # DESTROY RECORDINGS even when checks pass, and deletes original pieces after checks. Keep backups. It is NOT
 # part of Snappier Server (see the README).
 # Test-only overrides (tests/entrypoint.test.sh): ENTRYPOINT_TEST_DATA_DIR,
-# ENTRYPOINT_TEST_CONFIG, ENTRYPOINT_TEST_SERVER, ENTRYPOINT_TEST_COMSKIP, ENTRYPOINT_TEST_STITCH,
-# ENTRYPOINT_TEST_LIVE_SHIM.
+# ENTRYPOINT_TEST_CONFIG, ENTRYPOINT_TEST_SERVER, ENTRYPOINT_TEST_COMSKIP, ENTRYPOINT_TEST_STITCH.
 
 set -euo pipefail
 
@@ -153,8 +152,18 @@ if [[ ! -e "$CONFIG_FILE" && ! -L "$CONFIG_FILE" ]]; then
 fi
 apply_api_token || true
 
-# EXPERIMENTAL, off unless STITCH_RECORDINGS is true. Not part of Snappier Server. It runs detached
-# (setsid); its output goes to the container log and to logs/stitch.log.
+# REMOVE WHEN STABLE IS 2.0.8-5 OR NEWER (the top of scripts/comskip_resume.sh lists everything that goes with it).
+# The helper decides by the version of the running server and does nothing on 2.0.8-5 and newer, so nothing is said
+# here. It runs detached in its own session (re-parented to tini, which reaps it), so the entrypoint does not wait for
+# it and nothing sent to the entrypoint's group reaches it.
+if [[ -f "$COMSKIP_RESUME" && -x "$COMSKIP_RESUME" ]]; then
+  out="$DATA_DIR/logs/comskip_resume.log"
+  if ! { : >> "$out"; } 2>/dev/null; then out=/dev/null; fi
+  ( setsid "$COMSKIP_RESUME" < /dev/null >> "$out" 2>&1 & )
+fi
+
+# EXPERIMENTAL, off unless STITCH_RECORDINGS is true. Not part of Snappier Server. It runs detached like
+# the helper above; its output goes to the container log and to logs/stitch.log.
 case "${STITCH_RECORDINGS:-false}" in
   true|TRUE|True|1|yes|YES|Yes|on|ON|On)
     section "Recording stitcher (EXPERIMENTAL)"
@@ -190,49 +199,6 @@ if [[ ! -f "$SERVER_BIN" || ! -x "$SERVER_BIN" ]]; then
 fi
 cd -- "$SERVER_DIR"
 
-section "Helpers in this image"
-
-# REMOVE WHEN STABLE IS 2.0.8-5 OR NEWER (see the top of scripts/comskip_resume.sh for the full list of what goes).
-# Snappier Server 2.0.8-5 and newer finish interrupted Comskip scans by themselves. This
-# block says so in the log, and starts the comskip_resume helper only on older versions. The helper knows the version
-# limit (--built-in). It runs detached in its own session (re-parented to tini, which reaps it), so the entrypoint does
-# not wait for it and nothing sent to the entrypoint's group reaches it.
-if [[ -f "$COMSKIP_RESUME" && -x "$COMSKIP_RESUME" ]]; then
-  if "$COMSKIP_RESUME" --built-in < /dev/null > /dev/null 2>&1; then
-    server="Snappier Server ${SNAPPIER_SERVER_VERSION:-}"
-    if [[ "${SNAPPIER_VERSION:-}" == [Bb][Ee][Tt][Aa] ]]; then
-      item "Beta track:" "$server now does some of this image's work itself:"
-    fi
-    item "Comskip resume:" "off; $server finishes interrupted scans itself"
-  else
-    out="$DATA_DIR/logs/comskip_resume.log"
-    if ! { : >> "$out"; } 2>/dev/null; then
-      item "Comskip resume:" "WARNING: cannot write $out; the helper's output is discarded"
-      out=/dev/null
-    fi
-    ( setsid "$COMSKIP_RESUME" < /dev/null >> "$out" 2>&1 & )
-    item "Comskip resume:" "on; started in the background (log: $out)"
-  fi
-fi
-# END of the block to remove when stable is 2.0.8-5 or newer.
-
-# REMOVE WHEN FIXED: starts the server with the live TV shim (see shims/live_join.js). The shim is checked first; a
-# server version it does not fit is started without it.
-LIVE_SHIM="${ENTRYPOINT_TEST_LIVE_SHIM:-/opt/shims/live_join.js}"
-shim=()
-if [[ -f "$LIVE_SHIM" ]]; then
-  SERVER_REAL="$(readlink -f -- "$SERVER_BIN")"
-  if LIVE_JOIN_SELFTEST=1 PKG_EXECPATH="$SERVER_REAL" timeout 30 "$SERVER_REAL" "$LIVE_SHIM" > /dev/null 2>&1 < /dev/null; then
-    export PKG_EXECPATH="$SERVER_REAL"
-    SERVER_BIN="$SERVER_REAL"
-    shim=("$LIVE_SHIM")
-    item "Live TV helper:" "on; temporary, a later image will drop it"
-  else
-    item "Live TV helper:" "off; not made for this server version"
-  fi
-fi
-# END of the block to remove; also remove ${shim[@]+"${shim[@]}"} from the last command.
-
 # HOST_IP and HOST_PORT are the host side of the published port (from .env), so this is
 # only as right as .env; the server always listens on SERVER_PORT inside.
 ip="${HOST_IP:-}" port="${HOST_PORT:-8000}"
@@ -266,6 +232,6 @@ printf '%s\n' "$RULE"
 # explicitly, so neither holds the other's pipe open.
 exec {orig_out}>&1 {orig_err}>&2
 exec > >(output_filter "$orig_out") 2> >(output_filter "$orig_err")
-exec "$SERVER_BIN" ${shim[@]+"${shim[@]}"} -p "$SERVER_PORT" -h "$SERVER_HOST" \
+exec "$SERVER_BIN" -p "$SERVER_PORT" -h "$SERVER_HOST" \
   --recordings "$DATA_DIR/Recordings" --movies "$DATA_DIR/Movies" --series "$DATA_DIR/TVSeries" \
   "$@" {orig_out}>&- {orig_err}>&-

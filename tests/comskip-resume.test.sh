@@ -29,14 +29,12 @@ run
 [[ -s "$W/calls" ]] && fail "a recording was retried a second time: $(cat "$W/calls")"
 grep -q gone.mkv "$R/.comskip-resume-done" && fail "a deleted recording stayed in the retried list"
 grep -q cut.mkv "$R/.comskip-resume-done" || fail "the retried list lost a recording that still exists"
-for v in 2.0.8-5 2.0.8-10 2.0.9-1 2.1.0 3.0.0-1; do
+for v in 2.0.8-5 2.0.8-6 2.0.8-10 2.0.9-1 2.1.0 3.0.0-1 unknown " "; do
   rm -f "$R/.comskip-resume-done"; FAKE_SERVER_VERSION=$v run
-  [[ -s "$W/calls" ]] && fail "the helper scanned although Snappier Server $v does it itself"
+  [[ -s "$W/calls" ]] && fail "the helper scanned on Snappier Server '$v'"
 done
-for v in 2.0.7-15 2.0.8-1 2.0.8-4 unknown; do
+for v in 2.0.7 2.0.7-15 2.0.8-1 2.0.8-4; do
   rm -f "$R/.comskip-resume-done"; FAKE_SERVER_VERSION=$v run
   grep -q 'cut.mkv' "$W/calls" || fail "the helper did nothing on Snappier Server $v"
 done
-SNAPPIER_SERVER_VERSION=2.0.8-5 bash "$W/s.sh" --built-in || fail "--built-in says no for 2.0.8-5"
-SNAPPIER_SERVER_VERSION=2.0.7-15 bash "$W/s.sh" --built-in && fail "--built-in says yes for 2.0.7-15"
-echo "comskip-resume test passed: interrupted scan retried once, finished and unscanned left alone, deleted dropped, off from 2.0.8-5"
+echo "comskip-resume test passed: interrupted scan retried once, finished and unscanned left alone, deleted dropped, runs only on servers older than 2.0.8-5"

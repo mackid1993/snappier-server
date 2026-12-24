@@ -132,10 +132,6 @@ RUN chmod +x /usr/local/bin/comskip \
 COPY scripts/comskip_resume.sh /opt/scripts/comskip_resume.sh
 RUN chmod +x /opt/scripts/comskip_resume.sh
 
-# REMOVE WHEN FIXED: the live TV shim, started by entrypoint.sh (see shims/live_join.js).
-COPY shims/ /opt/shims/
-RUN chmod 755 /opt/shims && chmod 644 /opt/shims/*.js
-
 # EXPERIMENTAL, OFF unless STITCH_RECORDINGS=true: joins a recording that was split into several files.
 # Not part of Snappier Server; see the README. Plain bash, awk, jq and FFmpeg; nothing is installed for it.
 COPY scripts/stitch.sh /opt/scripts/stitch.sh

@@ -18,15 +18,16 @@
 # REMOVE WHEN STABLE IS 2.0.8-5 OR NEWER
 # Why it is here: Snappier Server 2.0.8-5 and newer finish interrupted scans themselves, about a minute after
 # they start. Older versions do not, and the stable release was still 2.0.7-15 when this note was written.
-# What it does until then: on 2.0.8-5 or newer it writes one line to its log and stops, so a recording is never
-# scanned by both. It goes by the version that is running, not by stable or beta. If the version is not known, it runs.
+# What it does until then: it goes by the version of the server that is running, not by stable or beta. Older than
+# 2.0.8-5: it runs. 2.0.8-5 or newer, or a version it does not know: it stops at once and says nothing. So a
+# recording is never scanned by both.
 # When to remove it: once "version" in https://snappierserver.app/latest.json (stable) is 2.0.8-5 or newer. Someone
 # who sets SNAPPIER_VERSION to an older release loses this helper then.
 # How to remove it:
 #   1. Delete scripts/comskip_resume.sh and tests/comskip-resume.test.sh.
 #   2. Dockerfile: the COPY and RUN chmod lines for comskip_resume.sh, and its line under "Build-time tests".
-#   3. entrypoint.sh: the COMSKIP_RESUME variable, the block marked REMOVE WHEN STABLE IS 2.0.8-5 OR NEWER (it also
-#      holds the "Beta track" log line), and the two mentions in the header.
+#   3. entrypoint.sh: the COMSKIP_RESUME variable, the block marked REMOVE WHEN STABLE IS 2.0.8-5 OR
+#      NEWER, and the two mentions in the header.
 #   4. tests/entrypoint.test.sh: the fake helper, ENTRYPOINT_TEST_COMSKIP and the checks of comskip_resume.log.
 #   5. README.md: "Interrupted commercial scans", "Scans cut short by a stop" and the "Resumed Comskip scans" log.
 #   Then "git grep -i -e comskip_resume -e comskip-resume" must find nothing.
@@ -59,17 +60,15 @@ busy(){
   return 1
 }
 
-# True if the running server (SNAPPIER_SERVER_VERSION, set by snappier-select.sh) is BUILT_IN_SINCE or newer.
-built_in(){
+# True only if the running server (SNAPPIER_SERVER_VERSION, set by snappier-select.sh to the build it installed) is
+# known to be older than BUILT_IN_SINCE.
+needed(){
   local v="${SNAPPIER_SERVER_VERSION:-}"
-  [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]] || return 1
-  [[ "$(printf '%s\n' "$BUILT_IN_SINCE" "$v" | sort -V | head -1)" == "$BUILT_IN_SINCE" ]]
+  [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ && "$v" != "$BUILT_IN_SINCE" ]] || return 1
+  [[ "$(printf '%s\n' "$BUILT_IN_SINCE" "$v" | sort -V | head -1)" == "$v" ]]
 }
 
-# entrypoint.sh asks this first, so it can say in the start-up log which of the two does the job.
-[[ "${1:-}" == --built-in ]] && { built_in; exit; }
-
-built_in && { log "Snappier Server $SNAPPIER_SERVER_VERSION finishes interrupted scans itself; nothing to do"; exit 0; }
+needed || exit 0
 enabled || { log "commercial detection is off; nothing to do"; exit 0; }
 [[ -x "$COMSKIP_BIN" ]] || { log "no Comskip at $COMSKIP_BIN; nothing to do"; exit 0; }
 sleep "$DELAY"
