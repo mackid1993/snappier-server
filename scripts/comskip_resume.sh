@@ -14,7 +14,25 @@
 # A scan that finds no commercials also leaves an empty .txt and no .edl, so each recording is retried
 # once only: its name is kept in Recordings/.comskip-resume-done, and names of recordings that no longer
 # exist are dropped from that list.
+#
+# REMOVE WHEN STABLE IS 2.0.8-5 OR NEWER
+# Why it is here: Snappier Server 2.0.8-5 and newer finish interrupted scans themselves, about a minute after
+# they start. Older versions do not, and the stable release was still 2.0.7-15 when this note was written.
+# What it does until then: on 2.0.8-5 or newer it writes one line to its log and stops, so a recording is never
+# scanned by both. It goes by the version that is running, not by stable or beta. If the version is not known, it runs.
+# When to remove it: once "version" in https://snappierserver.app/latest.json (stable) is 2.0.8-5 or newer. Someone
+# who sets SNAPPIER_VERSION to an older release loses this helper then.
+# How to remove it:
+#   1. Delete scripts/comskip_resume.sh and tests/comskip-resume.test.sh.
+#   2. Dockerfile: the COPY and RUN chmod lines for comskip_resume.sh, and its line under "Build-time tests".
+#   3. entrypoint.sh: the COMSKIP_RESUME variable, the block that starts it, and the two mentions in the header.
+#   4. tests/entrypoint.test.sh: the fake helper, ENTRYPOINT_TEST_COMSKIP and the checks of comskip_resume.log.
+#   5. README.md: "Interrupted commercial scans", "Scans cut short by a stop" and the "Resumed Comskip scans" log.
+#   Then "git grep -i -e comskip_resume -e comskip-resume" must find nothing.
 set -u
+
+# The first Snappier Server version that finishes interrupted scans itself.
+BUILT_IN_SINCE="2.0.8-5"
 
 RECORDINGS_DIR="/root/SnappierServer/Recordings"
 CONFIG_FILE="/root/SnappierServer/config.json"
@@ -40,6 +58,14 @@ busy(){
   return 1
 }
 
+# True if the running server (SNAPPIER_SERVER_VERSION, set by snappier-select.sh) is BUILT_IN_SINCE or newer.
+built_in(){
+  local v="${SNAPPIER_SERVER_VERSION:-}"
+  [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]] || return 1
+  [[ "$(printf '%s\n' "$BUILT_IN_SINCE" "$v" | sort -V | head -1)" == "$BUILT_IN_SINCE" ]]
+}
+
+built_in && { log "Snappier Server $SNAPPIER_SERVER_VERSION finishes interrupted scans itself; nothing to do"; exit 0; }
 enabled || { log "commercial detection is off; nothing to do"; exit 0; }
 [[ -x "$COMSKIP_BIN" ]] || { log "no Comskip at $COMSKIP_BIN; nothing to do"; exit 0; }
 sleep "$DELAY"

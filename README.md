@@ -59,9 +59,8 @@ TV guide. This image runs it in Docker on `amd64` and `arm64`.
   the CPU. Stream copies never touch the GPU, and that covers everything Snappier Server does today: recording,
   remuxing and catch-up.
 - **Comskip thread count** set with `COMSKIP_THREADS` (default 4).
-- **Interrupted commercial scans are finished.** Snappier Server only starts a scan when a recording finishes, so a
-  scan cut short by a container stop would never complete. This image runs it again at the next start. Each
-  recording is retried once.
+- **Interrupted commercial scans are finished.** A scan cut short by a container stop is run again after the next
+  start. Snappier Server 2.0.8-5 and newer do this themselves; for older versions this image does it.
 - **Safer conversion to `.mkv`.** A recording is first converted in one stream-copy run that keeps the original audio.
   If that fails, it runs once more with the audio re-encoded to AAC and every other stream copied, keeping audio and
   video in sync. Free disk space is checked against the recording's size before starting, and half-written files are
@@ -1437,9 +1436,9 @@ writes a `.edl` file next to it that marks the commercial breaks. Players use it
 
 Recreate the container after changing them: `docker compose up -d`.
 
-**Scans cut short by a stop.** Snappier Server starts a scan only when a recording finishes. If the container stops
-during a scan, this image runs that scan again shortly after the next start. `logs/comskip_resume.log` in the data
-folder records what it picked up. Each recording is retried once (tracked in `Recordings/.comskip-resume-done`),
+**Scans cut short by a stop.** If the container stops during a scan, that scan is run again shortly after the next
+start. Snappier Server 2.0.8-5 and newer do this themselves. With an older version this image does it:
+`logs/comskip_resume.log` in the data folder records what it picked up. Each recording is retried once (tracked in `Recordings/.comskip-resume-done`),
 because a scan that finds no commercials leaves the same traces as one that was cut short.
 
 **Why markers can appear some minutes after a long recording ends.** A long recording is made in parts, and the parts
@@ -1576,7 +1575,7 @@ off the CPU. If you do not skip commercials, switch **Enable Commercial Skipping
 |---|---|
 | Container output (start-up summary, then the server's own output) | `docker logs snappier-server` |
 | Snappier Server and FFmpeg logs (`ffmpeg_wrapper.log`, provider logins masked) | `logs/` in the data folder |
-| Resumed Comskip scans | `logs/comskip_resume.log` in the data folder |
+| Resumed Comskip scans (Snappier Server older than 2.0.8-5) | `logs/comskip_resume.log` in the data folder |
 
 </details>
 
