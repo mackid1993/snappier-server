@@ -802,6 +802,13 @@ grep -q 'left alone: .*part3.*its streams differ' "$W/log.other" || fail "other:
 grep -q 'still scheduled' "$W/log.scheduled" || fail "scheduled: not reported"
 grep -q 'written .* s ago' "$W/log.recent" || fail "recent: not reported: $(cat "$W/log.recent")"
 
+# The memory Linux uses for the files that were read is released for every piece, also when nothing was joined.
+mkdir -p "$W/fake-dd"; printf '#!/bin/bash\necho "$*" >> "%s/dd.log"\n' "$W" > "$W/fake-dd/dd"; chmod +x "$W/fake-dd/dd"; : > "$W/dd.log"
+PATH="$W/fake-dd:$PATH" run "$W/scheduled"
+for f in "$W/scheduled"/*.mkv; do
+  grep -qF "if=$f of=/dev/null iflag=nocache count=0" "$W/dd.log" || fail "memory: not released for ${f##*/}: $(cat "$W/dd.log")"
+done
+
 # An unreadable schedule in loop mode must release the scan lock for a later one-shot scan.
 mkdir -p "$W/loop-rec" "$W/loop-work"
 echo '{broken' > "$W/loop-rec/schedules.json"

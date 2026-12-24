@@ -1108,10 +1108,19 @@ scan(){
       (( BUSY )) || { LOOKED[$base]="$looked"; LOOK_AGAIN[$base]=$(( $(date +%s) + RETRY )); }
     fi
     for f in "$W"/*; do [[ -e "$f" ]] && rm -rf -- "$f"; done
+    release_memory "${MPATH[@]}" "$REC/$base.mkv"      # joined or not
   done < <(printf '%s\n' "${groups[@]}" | sort)
   log "scan finished: $done_n recording(s) joined$( (( DRY )) && echo ' (dry run: nothing changed)'), $skipped left as they were"
   if [[ -n "$W" ]]; then rm -rf -- "$W" || log "could not clean the private scan folder"; fi
   flock -u 8; flock -u 9
+}
+
+# Linux keeps what was read from a file in spare memory, and Docker counts that as the container's. Reading all pieces of
+# a recording can add many GB. This drops it again: "nocache" with count=0 reads nothing and releases the whole file.
+release_memory(){ # files
+  local f
+  for f in "$@"; do [[ -f "$f" ]] && dd if="$f" of=/dev/null iflag=nocache count=0 status=none 2>/dev/null; done
+  return 0
 }
 
 log "recording stitcher started (experimental, not part of Snappier Server; recordings in $REC)"

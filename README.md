@@ -528,6 +528,9 @@ SNAPPIER_API_TOKEN=
 #          Comskip is run on the new file (if commercial detection is on in the dashboard).
 # Time the server was down is NOT recoverable: where pieces do not overlap they are joined end to end,
 # so the file has a JUMP CUT there. Anything that does not fit is left exactly as it is.
+# Memory: it reads every piece, and Linux keeps what it read in spare memory for a while. While it works on a
+# recording, the container's memory figure can rise by the size of all its pieces, often many GB. That memory is
+# given back when the recording is done, joined or not.
 # Read the README section "Recording stitcher" before turning this on. Progress is logged to
 #   docker logs snappier-server        and        DATA_DIR/logs/stitch.log
 # Default: false
@@ -1279,6 +1282,9 @@ HTTPPROXY=off
 #          Comskip is run on the new file (if commercial detection is on in the dashboard).
 # Time the server was down is NOT recoverable: where pieces do not overlap they are joined end to end,
 # so the file has a JUMP CUT there. Anything that does not fit is left exactly as it is.
+# Memory: it reads every piece, and Linux keeps what it read in spare memory for a while. While it works on a
+# recording, the container's memory figure can rise by the size of all its pieces, often many GB. That memory is
+# given back when the recording is done, joined or not.
 # Read the README section "Recording stitcher" before turning this on. Progress is logged to
 #   docker logs snappier-server        and        DATA_DIR/logs/stitch.log
 # Default: false
@@ -1631,7 +1637,9 @@ unless the checked result exists.
 and the result of each check.
 
 **Limits.** It needs free space in the Recordings folder of about twice the size of the joined file while it works. Reading
-every piece takes time on a large library; it runs at the lowest CPU and disk priority. It is tested here on synthetic and real
+every piece takes time on a large library; it runs at the lowest CPU and disk priority. Linux keeps what it read in spare
+memory, so while it works on a recording the container's memory figure can rise by the size of all its pieces, often many
+GB. That memory is given back when the recording is done, joined or not. It is tested here on synthetic and real
 recordings, not on every provider and every stream, which is the reason it is off by default. If the stitcher misbehaves, set
 `STITCH_RECORDINGS=false` and run `docker compose up -d`; nothing else stays behind.
 
