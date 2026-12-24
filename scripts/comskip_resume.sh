@@ -25,7 +25,8 @@
 # How to remove it:
 #   1. Delete scripts/comskip_resume.sh and tests/comskip-resume.test.sh.
 #   2. Dockerfile: the COPY and RUN chmod lines for comskip_resume.sh, and its line under "Build-time tests".
-#   3. entrypoint.sh: the COMSKIP_RESUME variable, the block that starts it, and the two mentions in the header.
+#   3. entrypoint.sh: the COMSKIP_RESUME variable, the block marked REMOVE WHEN STABLE IS 2.0.8-5 OR NEWER (it also
+#      holds the "Beta track" and "Recording wait" log lines), and the two mentions in the header.
 #   4. tests/entrypoint.test.sh: the fake helper, ENTRYPOINT_TEST_COMSKIP and the checks of comskip_resume.log.
 #   5. README.md: "Interrupted commercial scans", "Scans cut short by a stop" and the "Resumed Comskip scans" log.
 #   Then "git grep -i -e comskip_resume -e comskip-resume" must find nothing.
@@ -64,6 +65,9 @@ built_in(){
   [[ "$v" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ ]] || return 1
   [[ "$(printf '%s\n' "$BUILT_IN_SINCE" "$v" | sort -V | head -1)" == "$BUILT_IN_SINCE" ]]
 }
+
+# entrypoint.sh asks this first, so it can say in the start-up log which of the two does the job.
+[[ "${1:-}" == --built-in ]] && { built_in; exit; }
 
 built_in && { log "Snappier Server $SNAPPIER_SERVER_VERSION finishes interrupted scans itself; nothing to do"; exit 0; }
 enabled || { log "commercial detection is off; nothing to do"; exit 0; }

@@ -75,6 +75,7 @@ export ENTRYPOINT_TEST_LIVE_SHIM="$W/live_join.js"  # not there: the server star
 # Fake comskip_resume helper: records that it ran and its pid, prints a line, sleeps.
 cat > "$W/comskip_resume.sh" <<'EOF'
 #!/bin/bash
+[[ "${1:-}" == --built-in ]] && exit "${FAKE_BUILT_IN:-1}"
 echo "$$" > "${FAKE_DIR:?}/helper.pid"
 echo "helper ran"
 sleep 2
@@ -133,7 +134,22 @@ grep -qE 'serverStats|Fetching from:|live categories|channel URLs' "$W/out" "$W/
 for _ in $(seq 40); do [[ -e "$W/helper.done" ]] && break; sleep 0.1; done
 [[ -e "$W/helper.done" ]] || fail "the comskip helper did not run"
 grep -q 'helper ran' "$D/logs/comskip_resume.log" || fail "the helper's output is not in logs/comskip_resume.log"
+grep -qE 'Comskip resume: +on; started' "$W/out" || fail "the comskip helper's start is not logged"
+grep -qE 'Beta track|Recording wait' "$W/out" && fail "an older server is described as doing the helpers' work"
 ep_lines_ok "first run"
+
+# 1b. REMOVE WHEN STABLE IS 2.0.8-5 OR NEWER: a server that does the helper's work itself. The helper is not started, and the log says why.
+export FAKE_BUILT_IN=0 SNAPPIER_SERVER_VERSION=2.0.8-5
+SNAPPIER_VERSION=beta run_ep; sleep 0.5
+[[ ! -e "$W/helper.done" ]] && ! pgrep -f "$W/comskip_resume.sh" > /dev/null || fail "the comskip helper was started on 2.0.8-5"
+grep -qE 'Beta track: +Snappier Server 2\.0\.8-5 now does' "$W/out" || fail "the beta track is not logged"
+grep -qE 'Comskip resume: +off; Snappier Server 2\.0\.8-5 finishes' "$W/out" || fail "the log does not say why the helper is off"
+grep -qE 'Recording wait: +set by Snappier Server' "$W/out" || fail "the recording wait is not logged"
+ep_lines_ok "built in"
+SNAPPIER_VERSION=stable SNAPPIER_RECORDING_SILENCE_SECONDS=45 run_ep
+grep -q 'Beta track' "$W/out" && fail "the stable track is called beta"
+grep -qE 'Recording wait: +45 seconds from .env' "$W/out" || fail "a recording wait from .env is not logged"
+unset FAKE_BUILT_IN SNAPPIER_SERVER_VERSION
 
 # 2. Token written into an existing object: other keys, their order and permissions kept.
 printf '{"providers":[{"name":"p1","pass":"x"}],"api_token":"old","zeta":{"b":2,"a":1},"n":5}\n' > "$CFG"
@@ -256,9 +272,11 @@ unset ENTRYPOINT_TEST_STITCH
 echo '{}' > "$CFG"; : > "$W/live_join.js"
 FAKE_SELFTEST=1 run_ep
 [[ "$(head -n1 "$W/server.args")" == -p && -z "$(cat "$W/server.pkg")" ]] || fail "live shim: used although its check failed"
+grep -qE 'Live TV helper: +off' "$W/out" || fail "live shim: not logged as off"
 export FAKE_SELFTEST=0; run_ep; unset FAKE_SELFTEST
 [[ "$(sed -n 1p "$W/server.args")" == "$W/live_join.js" && "$(sed -n 2p "$W/server.args")" == -p ]] || fail "live shim: arguments $(paste -sd' ' "$W/server.args")"
 [[ "$(cat "$W/server.pkg")" == "$(readlink -f "$SRV")" ]] || fail "live shim: PKG_EXECPATH is '$(cat "$W/server.pkg")'"
+grep -qE 'Live TV helper: +on; temporary' "$W/out" || fail "live shim: not logged as on"
 ep_lines_ok "live shim"
 rm -f "$W/live_join.js"
 
