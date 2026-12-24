@@ -32,7 +32,7 @@ services:
       TZ: "${TZ:-UTC}" # Your time zone, for example America/New_York. Recording times follow it. Left alone it is UTC
       PUID: "${PUID:-1000}" # The user Snappier Server runs as and that owns its files. Left alone it is 1000, the first user on most Linux systems. Unraid is 99
       PGID: "${PGID:-1000}" # The group that goes with PUID. Left alone it is 1000. Unraid is 100
-      SNAPPIER_RECORDING_SILENCE_SECONDS: "${SNAPPIER_RECORDING_SILENCE_SECONDS:-30}" # Seconds a live recording's file may stop growing before Snappier Server reconnects and carries on in a new file (.part2, .part3 ...). Left alone it is 30, because many providers normally pause for 10 to 20 seconds. Leave it unless you really need to change it. Needs Snappier Server 2.0.8 or newer
+      SNAPPIER_RECORDING_SILENCE_SECONDS: "${SNAPPIER_RECORDING_SILENCE_SECONDS:-}" # Optional: seconds a live recording waits for a silent provider before Snappier Server reconnects and carries on in a new file (.part2, .part3 ...). Left empty, the server decides: 30, or what you save in its dashboard under Settings > Recordings
       # ── NVIDIA GPU ──────────────────────────────────────────────────────────
       # Only with DOCKER_RUNTIME=nvidia and the NVIDIA Container Toolkit on the host.
       NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-void}" # Which NVIDIA GPU the container gets: all, or one GPU's UUID from nvidia-smi -L. Left alone it is void (no GPU)

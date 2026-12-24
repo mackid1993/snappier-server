@@ -7,20 +7,20 @@
 #   - the container downloads, verifies and starts Snappier Server and stays up;
 #   - the sign-in page answers with HTTP 200 on the published port, before and after the recordings, the API
 #     accepts the token, and the container's own health check passes;
-#   - the server runs as PUID:PGID, FFmpeg and Comskip start, and SNAPPIER_RECORDING_SILENCE_SECONDS is 30;
+#   - the server runs as PUID:PGID, and FFmpeg and Comskip start;
 #   - two live recordings made at the same time are written and can be decoded: one of a steady channel, one of
 #     a channel that goes silent for 20 seconds again and again. Each must stay in one file.
 # It needs bash, curl and Docker on a Linux host. The test channels come from this same image's FFmpeg.
 #
-# To see the pause test fail, give the server its own limit of 10 seconds back:
+# To see the pause test fail, give the server a limit of 10 seconds:
 #   SMOKE_SILENCE=10 smoke.sh IMAGE beta
 # SMOKE_RUN_ARGS holds extra "docker run" options for both containers, such as --cpus 1. The build sets neither.
 
 set -u
 IMAGE="${1:?usage: smoke.sh IMAGE [SNAPPIER_VERSION...]}"; shift
 VERSIONS=("$@"); (( ${#VERSIONS[@]} )) || VERSIONS=(stable beta)
-SILENCE=30; SILENCE_ARGS=()
-[[ -z "${SMOKE_SILENCE:-}" ]] || { SILENCE="$SMOKE_SILENCE"; SILENCE_ARGS=(-e "SNAPPIER_RECORDING_SILENCE_SECONDS=$SILENCE"); }
+SILENCE_ARGS=()
+[[ -z "${SMOKE_SILENCE:-}" ]] || SILENCE_ARGS=(-e "SNAPPIER_RECORDING_SILENCE_SECONDS=$SMOKE_SILENCE")
 read -ra RUN_ARGS <<< "${SMOKE_RUN_ARGS:-}"
 ID="snappier-smoke-$$"; NET="$ID-net"; SRC="$ID-src"; APP="$ID-app"
 TOKEN="smoke$(od -An -N16 -tx1 /dev/urandom | tr -d ' \n')"
@@ -67,7 +67,7 @@ one_file(){
   local log channel list
   log="$(docker logs "$APP" 2>&1)"
   if [[ "$log" == *'opening a new one'* || "$log" == *'carrying on into part'* ]]; then
-    fail "$version: a pause split a recording (SNAPPIER_RECORDING_SILENCE_SECONDS=$SILENCE)"
+    fail "$version: a pause of 20 seconds split a recording"
   fi
   for channel in SmokeSteady SmokePause; do
     list="$(files "$channel")"
@@ -124,8 +124,6 @@ for version in "${VERSIONS[@]}"; do
 
   server="$(docker logs "$APP" 2>&1 | grep -m1 -o 'Starting Snappier Server.*')"
   [[ -n "$server" ]] || fail "$version: the start-up block is missing"
-  silence="$(docker exec "$APP" printenv SNAPPIER_RECORDING_SILENCE_SECONDS)"
-  [[ "$silence" == "$SILENCE" ]] || fail "$version: SNAPPIER_RECORDING_SILENCE_SECONDS is '$silence', not $SILENCE"
   for program in ffmpeg ffmpeg.real ffprobe; do
     line="$(docker exec "$APP" "$program" -version 2>&1 | head -1)"
     [[ "$line" == "${program%.real} version "* ]] || fail "$version: $program does not start: $line"

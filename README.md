@@ -78,9 +78,6 @@ TV guide. This image runs it in Docker on `amd64` and `arm64`.
 - **Clean `docker logs`.** Each start prints one short summary (user and permissions, Snappier Server version and
   update status, the address to connect to), and health check lines and per-provider guide fetch lines are filtered
   out of the server's output.
-- **Fewer split recordings.** Many IPTV providers send live TV in lumps, with normal pauses of 10 to 20 seconds. This
-  image lets a recording wait 30 seconds, instead of 10, before Snappier Server (2.0.8 and newer) reconnects and starts
-  a new file. See [Troubleshooting](#troubleshooting).
 - **Monthly rebuilds** on the 1st of each month, without a build cache, with the newest FFmpeg, packages and sources.
   Build-time tests fail the build if the wrappers, the helpers or the start-up script misbehave.
 - **Every image is tested before it is published.** The finished image must start Snappier Server, its web page must
@@ -154,7 +151,7 @@ services:
       TZ: "${TZ:-UTC}" # Your time zone, for example America/New_York. Recording times follow it. Left alone it is UTC
       PUID: "${PUID:-1000}" # The user Snappier Server runs as and that owns its files. Left alone it is 1000, the first user on most Linux systems. Unraid is 99
       PGID: "${PGID:-1000}" # The group that goes with PUID. Left alone it is 1000. Unraid is 100
-      SNAPPIER_RECORDING_SILENCE_SECONDS: "${SNAPPIER_RECORDING_SILENCE_SECONDS:-30}" # Seconds a live recording's file may stop growing before Snappier Server reconnects and carries on in a new file (.part2, .part3 ...). Left alone it is 30, because many providers normally pause for 10 to 20 seconds. Leave it unless you really need to change it. Needs Snappier Server 2.0.8 or newer
+      SNAPPIER_RECORDING_SILENCE_SECONDS: "${SNAPPIER_RECORDING_SILENCE_SECONDS:-}" # Optional: seconds a live recording waits for a silent provider before Snappier Server reconnects and carries on in a new file (.part2, .part3 ...). Left empty, the server decides: 30, or what you save in its dashboard under Settings > Recordings
       # ── NVIDIA GPU ──────────────────────────────────────────────────────────
       # Only with DOCKER_RUNTIME=nvidia and the NVIDIA Container Toolkit on the host.
       NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-void}" # Which NVIDIA GPU the container gets: all, or one GPU's UUID from nvidia-smi -L. Left alone it is void (no GPU)
@@ -506,20 +503,17 @@ SNAPPIER_API_TOKEN=
 
 
 # ----- SNAPPIER_RECORDING_SILENCE_SECONDS ------------------------------------------------------------
-# How many seconds a live recording's file may stop growing before Snappier Server reconnects.
-# The server looks at the file every 2 seconds. When it has not grown for this many seconds, the
-# server closes the connection, opens a new one and carries on in a new file
-# (name.part2, name.part3 ...).
-# Why 30: IPTV providers differ. Some send live TV in a steady stream, others in lumps with normal
-# pauses of 10 to 20 seconds. This image uses 30 to cover as many providers as possible, so that a
-# recording from either kind stays in one file.
+# How many seconds a live recording waits when nothing comes from the provider. After that, Snappier Server
+# closes the connection, opens a new one and carries on in a new file (name.part2, name.part3 ...).
+# You do not need this setting. Snappier Server waits 30 seconds by itself, and you can change that in its
+# dashboard: Settings > Recordings > When the provider stops sending. A value saved there is used instead of
+# this one.
 #   lower   a channel that is really gone is noticed sooner, but normal pauses can split a recording.
 #   higher  longer pauses stay in one file, but a channel that is really gone is noticed later, so
 #           more of the show can be missing.
-# Leave this at 30 unless you really need to change it.
-# Read by Snappier Server itself, 2.0.8 and newer. 2.0.7 ignores it.
-# Default: 30
-#SNAPPIER_RECORDING_SILENCE_SECONDS=30
+# Allowed: 5 to 100. Read by Snappier Server itself, 2.0.8 and newer. 2.0.7 ignores it.
+# Default: empty (the server's own value)
+#SNAPPIER_RECORDING_SILENCE_SECONDS=
 
 
 # #####################################################################################################
@@ -743,7 +737,7 @@ services:
       TZ: "${TZ:-UTC}" # Your time zone, for example America/New_York. Recording times follow it. Left alone it is UTC
       PUID: "${PUID:-1000}" # The user Snappier Server runs as and that owns its files. Left alone it is 1000, the first user on most Linux systems. Unraid is 99
       PGID: "${PGID:-1000}" # The group that goes with PUID. Left alone it is 1000. Unraid is 100
-      SNAPPIER_RECORDING_SILENCE_SECONDS: "${SNAPPIER_RECORDING_SILENCE_SECONDS:-30}" # Seconds a live recording's file may stop growing before Snappier Server reconnects and carries on in a new file (.part2, .part3 ...). Left alone it is 30, because many providers normally pause for 10 to 20 seconds. Leave it unless you really need to change it. Needs Snappier Server 2.0.8 or newer
+      SNAPPIER_RECORDING_SILENCE_SECONDS: "${SNAPPIER_RECORDING_SILENCE_SECONDS:-}" # Optional: seconds a live recording waits for a silent provider before Snappier Server reconnects and carries on in a new file (.part2, .part3 ...). Left empty, the server decides: 30, or what you save in its dashboard under Settings > Recordings
       # ── NVIDIA GPU ──────────────────────────────────────────────────────────
       # Only with DOCKER_RUNTIME=nvidia and the NVIDIA Container Toolkit on the host.
       NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-void}" # Which NVIDIA GPU the container gets: all, or one GPU's UUID from nvidia-smi -L. Left alone it is void (no GPU)
@@ -1214,20 +1208,17 @@ SNAPPIER_API_TOKEN=
 
 
 # ----- SNAPPIER_RECORDING_SILENCE_SECONDS ------------------------------------------------------------
-# How many seconds a live recording's file may stop growing before Snappier Server reconnects.
-# The server looks at the file every 2 seconds. When it has not grown for this many seconds, the
-# server closes the connection, opens a new one and carries on in a new file
-# (name.part2, name.part3 ...).
-# Why 30: IPTV providers differ. Some send live TV in a steady stream, others in lumps with normal
-# pauses of 10 to 20 seconds. This image uses 30 to cover as many providers as possible, so that a
-# recording from either kind stays in one file.
+# How many seconds a live recording waits when nothing comes from the provider. After that, Snappier Server
+# closes the connection, opens a new one and carries on in a new file (name.part2, name.part3 ...).
+# You do not need this setting. Snappier Server waits 30 seconds by itself, and you can change that in its
+# dashboard: Settings > Recordings > When the provider stops sending. A value saved there is used instead of
+# this one.
 #   lower   a channel that is really gone is noticed sooner, but normal pauses can split a recording.
 #   higher  longer pauses stay in one file, but a channel that is really gone is noticed later, so
 #           more of the show can be missing.
-# Leave this at 30 unless you really need to change it.
-# Read by Snappier Server itself, 2.0.8 and newer. 2.0.7 ignores it.
-# Default: 30
-#SNAPPIER_RECORDING_SILENCE_SECONDS=30
+# Allowed: 5 to 100. Read by Snappier Server itself, 2.0.8 and newer. 2.0.7 ignores it.
+# Default: empty (the server's own value)
+#SNAPPIER_RECORDING_SILENCE_SECONDS=
 
 
 # #####################################################################################################
@@ -1545,29 +1536,17 @@ Look at the `Snappier Server version` part:
 <details>
 <summary>A recording is split into many parts</summary>
 
-Snappier Server looks at a live recording's file every 2 seconds. When the file has not grown for
-`SNAPPIER_RECORDING_SILENCE_SECONDS`, it closes the connection, opens a new one and carries on in a new file
-(`name.part2`, `name.part3` and so on).
+When nothing has come from the provider for a while, Snappier Server closes the connection, opens a new one and carries
+on in a new file (`name.part2`, `name.part3` and so on). It waits 30 seconds, which covers the normal pauses of most
+IPTV providers.
 
-IPTV providers differ: some send live TV in a steady stream, others in lumps with normal pauses of 10 to 20 seconds. This
-image sets the value to `30` to cover as many providers as possible, so that a recording from either kind stays in one
-file. A channel that is really gone is noticed after the same time.
-
-- **Check the value in effect:**
-
-  ```bash
-  docker exec snappier-server printenv SNAPPIER_RECORDING_SILENCE_SECONDS
-  ```
-
-  It should print `30`. If it prints nothing, the image is older than this setting: run
-  `docker compose pull && docker compose up -d`. If it prints another number, that number is set in your `.env`.
-- **Check the Snappier Server version.** 2.0.8 and newer use the setting; 2.0.7 ignores it. The version is on the
-  `Installed:` line at the top of `docker logs snappier-server`.
+- **Check the Snappier Server version.** 2.0.8-5 and newer wait 30 seconds by themselves. The version is on the
+  `Installed:` line at the top of `docker logs snappier-server`; a restart of the container installs the newest one.
 - **Some parts are expected.** A recording always carries on in a new file after a restart of the server or the
   container, and after an outage longer than this setting.
-- **If a recording is still split often** with `30` in effect and no restarts or outages, your provider may pause for
-  longer. Set a higher number in `.env`, for example `SNAPPIER_RECORDING_SILENCE_SECONDS=45`, and run
-  `docker compose up -d`. Otherwise leave it at the default.
+- **If a recording is still split often** without restarts or outages, your provider may pause for longer. Raise the
+  value in the dashboard: **Settings > Recordings > When the provider stops sending**. `SNAPPIER_RECORDING_SILENCE_SECONDS`
+  in `.env` does the same, until a value is saved in the dashboard.
 
 </details>
 
@@ -1774,7 +1753,7 @@ Defaults apply when a line is empty or missing. Every variable in `.env` reaches
 | `SNAPPIER_GPU` | detected | `intel`, `amd`, `nvidia` or `none`, if GPU detection guesses wrong. |
 | `SNAPPIER_GPU_NODE` | first matching render node | The `/dev/dri/renderD*` node to use when there are several. |
 | `REMUX_AUDIO_BITRATE` | `384k` | AAC bitrate for the second conversion run, used only when copying a recording's audio into `.mkv` fails and the audio is re-encoded. If it is not set, the older name `CATCHUP_AUDIO_BITRATE` is read. A value that is not a bitrate (such as `192k`, `384k` or `256000`) falls back to `384k`, with a line in `logs/ffmpeg_wrapper.log`. |
-| `SNAPPIER_RECORDING_SILENCE_SECONDS` | `30` (Snappier Server's standard value is `10`) | Seconds a live recording's file may stop growing before Snappier Server reconnects and carries on in a new file (`.part2`, `.part3` and so on). Leave it at the default unless you really need to change it. Read by Snappier Server itself, 2.0.8 and newer; 2.0.7 ignores it. See "A recording is split into many parts" under [Troubleshooting](#troubleshooting). |
+| `SNAPPIER_RECORDING_SILENCE_SECONDS` | empty: the server's own value, `30` | Seconds a live recording waits for a silent provider before Snappier Server reconnects and carries on in a new file (`.part2`, `.part3` and so on), 5 to 100. Easier to change in the dashboard: **Settings > Recordings**; a value saved there is used instead. Read by Snappier Server itself, 2.0.8 and newer. See "A recording is split into many parts" under [Troubleshooting](#troubleshooting). |
 
 **Experimental and unsupported** (not part of Snappier Server; not supported by its developer; see [Recording stitcher](#recording-stitcher-experimental-unsupported))
 
