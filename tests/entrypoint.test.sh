@@ -135,7 +135,7 @@ for _ in $(seq 40); do [[ -e "$W/helper.done" ]] && break; sleep 0.1; done
 [[ -e "$W/helper.done" ]] || fail "the comskip helper did not run"
 grep -q 'helper ran' "$D/logs/comskip_resume.log" || fail "the helper's output is not in logs/comskip_resume.log"
 grep -qE 'Comskip resume: +on; started' "$W/out" || fail "the comskip helper's start is not logged"
-grep -qE 'Beta track|Recording wait' "$W/out" && fail "an older server is described as doing the helpers' work"
+grep -qE 'Beta track' "$W/out" && fail "an older server is described as doing the helpers' work"
 ep_lines_ok "first run"
 
 # 1b. REMOVE WHEN STABLE IS 2.0.8-5 OR NEWER: a server that does the helper's work itself. The helper is not started, and the log says why.
@@ -144,7 +144,6 @@ SNAPPIER_VERSION=beta run_ep; sleep 0.5
 [[ ! -e "$W/helper.done" ]] && ! pgrep -f "$W/comskip_resume.sh" > /dev/null || fail "the comskip helper was started on 2.0.8-5"
 grep -qE 'Beta track: +Snappier Server 2\.0\.8-5 now does' "$W/out" || fail "the beta track is not logged"
 grep -qE 'Comskip resume: +off; Snappier Server 2\.0\.8-5 finishes' "$W/out" || fail "the log does not say why the helper is off"
-grep -qE 'Recording wait: +set in Snappier Server' "$W/out" || fail "the recording wait is not logged"
 ep_lines_ok "built in"
 SNAPPIER_VERSION=stable run_ep
 grep -q 'Beta track' "$W/out" && fail "the stable track is called beta"

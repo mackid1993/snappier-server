@@ -193,7 +193,7 @@ cd -- "$SERVER_DIR"
 section "Helpers in this image"
 
 # REMOVE WHEN STABLE IS 2.0.8-5 OR NEWER (see the top of scripts/comskip_resume.sh for the full list of what goes).
-# Snappier Server 2.0.8-5 and newer finish interrupted Comskip scans and wait out provider pauses by themselves. This
+# Snappier Server 2.0.8-5 and newer finish interrupted Comskip scans by themselves. This
 # block says so in the log, and starts the comskip_resume helper only on older versions. The helper knows the version
 # limit (--built-in). It runs detached in its own session (re-parented to tini, which reaps it), so the entrypoint does
 # not wait for it and nothing sent to the entrypoint's group reaches it.
@@ -204,7 +204,6 @@ if [[ -f "$COMSKIP_RESUME" && -x "$COMSKIP_RESUME" ]]; then
       item "Beta track:" "$server now does some of this image's work itself:"
     fi
     item "Comskip resume:" "off; $server finishes interrupted scans itself"
-    item "Recording wait:" "set in Snappier Server's dashboard (Settings > Recordings)"
   else
     out="$DATA_DIR/logs/comskip_resume.log"
     if ! { : >> "$out"; } 2>/dev/null; then

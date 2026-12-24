@@ -26,7 +26,7 @@
 #   1. Delete scripts/comskip_resume.sh and tests/comskip-resume.test.sh.
 #   2. Dockerfile: the COPY and RUN chmod lines for comskip_resume.sh, and its line under "Build-time tests".
 #   3. entrypoint.sh: the COMSKIP_RESUME variable, the block marked REMOVE WHEN STABLE IS 2.0.8-5 OR NEWER (it also
-#      holds the "Beta track" and "Recording wait" log lines), and the two mentions in the header.
+#      holds the "Beta track" log line), and the two mentions in the header.
 #   4. tests/entrypoint.test.sh: the fake helper, ENTRYPOINT_TEST_COMSKIP and the checks of comskip_resume.log.
 #   5. README.md: "Interrupted commercial scans", "Scans cut short by a stop" and the "Resumed Comskip scans" log.
 #   Then "git grep -i -e comskip_resume -e comskip-resume" must find nothing.
