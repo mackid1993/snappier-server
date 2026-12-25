@@ -10,7 +10,8 @@
 # config.json as api_token, never printed), HOST_IP, HOST_PORT and PUBLIC_BASE_URL (only
 # printed), SNAPPIER_SERVER_VERSION (set by snappier-select.sh, shown in the banner).
 # Test-only overrides (tests/entrypoint.test.sh): ENTRYPOINT_TEST_DATA_DIR,
-# ENTRYPOINT_TEST_CONFIG, ENTRYPOINT_TEST_SERVER, ENTRYPOINT_TEST_COMSKIP.
+# ENTRYPOINT_TEST_CONFIG, ENTRYPOINT_TEST_SERVER, ENTRYPOINT_TEST_COMSKIP,
+# ENTRYPOINT_TEST_LIVE_SHIM.
 
 set -euo pipefail
 
@@ -201,11 +202,25 @@ item "Program:" "$SERVER_BIN"
 item "Listening on:" "$SERVER_HOST:$SERVER_PORT inside the container"
 printf '%s\n' "$RULE"
 
+# REMOVE WHEN FIXED: starts the server with the live TV shim (see shims/one_audio.js). The shim is checked first; a
+# server version it does not fit is started without it.
+LIVE_SHIM="${ENTRYPOINT_TEST_LIVE_SHIM:-/opt/shims/one_audio.js}"
+shim=()
+if [[ -f "$LIVE_SHIM" ]]; then
+  SERVER_REAL="$(readlink -f -- "$SERVER_BIN")"
+  if ONE_AUDIO_SELFTEST=1 PKG_EXECPATH="$SERVER_REAL" timeout 30 "$SERVER_REAL" "$LIVE_SHIM" > /dev/null 2>&1 < /dev/null; then
+    export PKG_EXECPATH="$SERVER_REAL"
+    SERVER_BIN="$SERVER_REAL"
+    shim=("$LIVE_SHIM")
+  fi
+fi
+# END of the block to remove; also remove ${shim[@]+"${shim[@]}"} from the last command.
+
 # Keep the original stdout and stderr for the filters, send the server's output through
 # them, and close the spare descriptors in the server. Each filter gets its own output
 # explicitly, so neither holds the other's pipe open.
 exec {orig_out}>&1 {orig_err}>&2
 exec > >(output_filter "$orig_out") 2> >(output_filter "$orig_err")
-exec "$SERVER_BIN" -p "$SERVER_PORT" -h "$SERVER_HOST" \
+exec "$SERVER_BIN" ${shim[@]+"${shim[@]}"} -p "$SERVER_PORT" -h "$SERVER_HOST" \
   --recordings "$DATA_DIR/Recordings" --movies "$DATA_DIR/Movies" --series "$DATA_DIR/TVSeries" \
   "$@" {orig_out}>&- {orig_err}>&-

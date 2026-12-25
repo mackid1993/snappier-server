@@ -132,6 +132,10 @@ RUN chmod +x /usr/local/bin/comskip \
 COPY scripts/comskip_resume.sh /opt/scripts/comskip_resume.sh
 RUN chmod +x /opt/scripts/comskip_resume.sh
 
+# REMOVE WHEN FIXED: the live TV shim, started by entrypoint.sh (see shims/one_audio.js).
+COPY shims/ /opt/shims/
+RUN chmod 755 /opt/shims && chmod 644 /opt/shims/*.js
+
 # Source record: every component built into this image, with its source and version.
 COPY --from=comskip-build /usr/local/share/snappier-server/SOURCES /tmp/SOURCES
 RUN mkdir -p /usr/share/doc/snappier-server \
