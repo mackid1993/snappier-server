@@ -166,6 +166,21 @@ export NODE_OPTIONS="--max-old-space-size=$HEAP_MB"
 export UV_V8_OPTIONS="--max-old-space-size=$HEAP_MB"
 item "Memory:" "JavaScript heap limit ${HEAP_MB} MB"
 
+# Snappier Server encodes video on the CPU unless it is told to use the GPU. With a GPU passed in it is told so, with
+# the encoder and the device that fit; it goes back to the CPU by itself when the GPU fails. Values that are set
+# already are kept.
+GPU_LIB=/usr/local/lib/snappier/gpu.sh
+if [[ -z "${HLS_USE_HW:-}" && -r "$GPU_LIB" ]]; then
+  # shellcheck source=scripts/gpu.sh
+  source "$GPU_LIB"
+  case "$(gpu_vendor)" in
+    nvidia) export HLS_USE_HW=true HLS_VIDEO_ENCODER="${HLS_VIDEO_ENCODER:-h264_nvenc}" ;;
+    intel|amd)
+      HLS_VAAPI_DEVICE="${HLS_VAAPI_DEVICE:-$(gpu_node)}"
+      export HLS_USE_HW=true HLS_VIDEO_ENCODER="${HLS_VIDEO_ENCODER:-h264_vaapi}" HLS_VAAPI_DEVICE ;;
+  esac
+fi
+
 if [[ ! -f "$SERVER_BIN" || ! -x "$SERVER_BIN" ]]; then
   log "ERROR: $SERVER_BIN is missing or not executable; contents of $SERVER_DIR:"
   # shellcheck disable=SC2012  # a listing for people to read
@@ -202,8 +217,8 @@ item "Program:" "$SERVER_BIN"
 item "Listening on:" "$SERVER_HOST:$SERVER_PORT inside the container"
 printf '%s\n' "$RULE"
 
-# REMOVE WHEN FIXED: starts the server with the live TV shim (see shims/one_audio.js). The shim is checked first; a
-# server version it does not fit is started without it.
+# REMOVE WHEN FIXED: this block and ${shim[@]+"${shim[@]}"} in the last command, shims/ and its lines in the Dockerfile
+# and tests/entrypoint.test.sh. A server version it does not fit is started without it.
 LIVE_SHIM="${ENTRYPOINT_TEST_LIVE_SHIM:-/opt/shims/one_audio.js}"
 shim=()
 if [[ -f "$LIVE_SHIM" ]]; then
@@ -214,7 +229,7 @@ if [[ -f "$LIVE_SHIM" ]]; then
     shim=("$LIVE_SHIM")
   fi
 fi
-# END of the block to remove; also remove ${shim[@]+"${shim[@]}"} from the last command.
+# END of the block to remove.
 
 # Keep the original stdout and stderr for the filters, send the server's output through
 # them, and close the spare descriptors in the server. Each filter gets its own output

@@ -106,19 +106,19 @@ RUN sed -i 's/^Components: main$/Components: main contrib non-free non-free-firm
 ENV NVIDIA_VISIBLE_DEVICES=void \
     NVIDIA_DRIVER_CAPABILITIES=compute,video,utility
 
-# FFmpeg, behind this image's wrapper. The loop checks that Debian has the libraries FFmpeg opens for a GPU.
+# FFmpeg. The loop checks that Debian has the libraries FFmpeg opens for a GPU.
 COPY --from=comskip-build /opt/ffmpeg /opt/ffmpeg
-RUN ln -s /opt/ffmpeg/bin/ffmpeg /usr/bin/ffmpeg.real \
+RUN ln -s /opt/ffmpeg/bin/ffmpeg /usr/bin/ffmpeg \
  && ln -s /opt/ffmpeg/bin/ffprobe /usr/bin/ffprobe \
  && ! ldd /opt/ffmpeg/bin/ffmpeg | grep -q 'not found' \
  && LIBS="$(grep -aohE 'lib(va|va-drm|va-x11|drm|X11)\.so\.[0-9]+' /opt/ffmpeg/lib/libavutil.so | sort -u)" \
  && [ -n "$LIBS" ] \
  && for l in $LIBS; do ldconfig -p | grep -qF "$l " || { echo "FFmpeg needs $l"; exit 1; }; done \
  && /usr/bin/ffprobe -hide_banner -version > /dev/null \
- && /usr/bin/ffmpeg.real -hide_banner -version
-COPY ffmpeg-wrapper.sh /usr/local/bin/ffmpeg
+ && /usr/bin/ffmpeg -hide_banner -version
+
+# Which GPU the container was given: read by entrypoint.sh and the Comskip wrapper.
 COPY scripts/gpu.sh /usr/local/lib/snappier/gpu.sh
-RUN chmod +x /usr/local/bin/ffmpeg && ln -sf /usr/local/bin/ffmpeg /usr/bin/ffmpeg
 
 # Comskip, behind its wrapper.
 COPY --from=comskip-build /usr/local/bin/comskip /usr/local/bin/comskip.real
@@ -132,7 +132,7 @@ RUN chmod +x /usr/local/bin/comskip \
 COPY scripts/comskip_resume.sh /opt/scripts/comskip_resume.sh
 RUN chmod +x /opt/scripts/comskip_resume.sh
 
-# REMOVE WHEN FIXED: the live TV shim, started by entrypoint.sh (see shims/one_audio.js).
+# REMOVE WHEN FIXED (see entrypoint.sh)
 COPY shims/ /opt/shims/
 RUN chmod 755 /opt/shims && chmod 644 /opt/shims/*.js
 
@@ -158,12 +158,11 @@ COPY entrypoint.sh /usr/local/bin/entrypoint.sh
 COPY snappier-select.sh /usr/local/bin/snappier-select.sh
 RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/snappier-select.sh
 
-# Build-time tests: the build fails if a wrapper, the helper or the entrypoint misbehaves.
+# Build-time tests: the build fails if the Comskip wrapper, the helper or the entrypoint misbehaves.
 COPY tests/ /tmp/tests/
 RUN bash /tmp/tests/comskip-wrapper.test.sh /usr/local/bin/comskip \
- && bash /tmp/tests/gpu-split.test.sh /usr/local/bin/ffmpeg /usr/local/bin/comskip \
+ && bash /tmp/tests/comskip-gpu.test.sh /usr/local/bin/comskip \
  && bash /tmp/tests/comskip-resume.test.sh /opt/scripts/comskip_resume.sh \
- && bash /tmp/tests/remux.test.sh /usr/local/bin/ffmpeg \
  && bash /tmp/tests/entrypoint.test.sh /usr/local/bin/entrypoint.sh \
  && rm -rf /tmp/tests
 

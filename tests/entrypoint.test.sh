@@ -39,6 +39,7 @@ cat > "$SRV" <<'EOF'
 R="${FAKE_DIR:?}"
 [[ -n "${ONE_AUDIO_SELFTEST:-}" ]] && exit "${FAKE_SELFTEST:-1}"
 echo "${PKG_EXECPATH:-}" > "$R/server.pkg"
+echo "${HLS_USE_HW:-} ${HLS_VIDEO_ENCODER:-} ${HLS_VAAPI_DEVICE:-}" > "$R/server.gpu"
 echo "$$" > "$R/server.pid"; pwd > "$R/server.cwd"
 printf '%s\n' "$@" > "$R/server.args"
 printf 'TZ=%s\nPKG_NODE_OPTIONS=%s\nNODE_OPTIONS=%s\nUV_V8_OPTIONS=%s\n' \
@@ -216,7 +217,16 @@ SNAPPIER_API_TOKEN="$TOKEN" HOST_IP=10.0.0.2 run_ep
 no_token "address block"
 ep_lines_ok "address block"
 
-# REMOVE WHEN FIXED: the live TV shim is used only when its own check passes, and passed first, before the server's arguments.
+# The GPU: the server is told to use the one that was passed in, and values that are set already are kept.
+gpu_is(){ [[ "$(cat "$W/server.gpu")" == "$1" ]] || fail "GPU settings for $2: '$(cat "$W/server.gpu")', expected '$1'"; }
+echo '{}' > "$CFG"
+SNAPPIER_GPU=none run_ep; gpu_is "  " "no GPU"
+SNAPPIER_GPU=intel SNAPPIER_GPU_NODE=/dev/dri/renderD129 run_ep; gpu_is "true h264_vaapi /dev/dri/renderD129" Intel
+SNAPPIER_GPU=amd SNAPPIER_GPU_NODE=/dev/dri/renderD128 run_ep; gpu_is "true h264_vaapi /dev/dri/renderD128" AMD
+SNAPPIER_GPU=nvidia run_ep; gpu_is "true h264_nvenc " NVIDIA
+SNAPPIER_GPU=intel HLS_USE_HW=false run_ep; gpu_is "false  " "Intel, switched off by hand"
+
+# REMOVE WHEN FIXED: used only when its own check passes, and passed first, before the server's arguments.
 echo '{}' > "$CFG"; : > "$W/one_audio.js"
 export FAKE_SELFTEST=1; run_ep
 [[ "$(head -n1 "$W/server.args")" == -p && -z "$(cat "$W/server.pkg")" ]] || fail "live shim: used although its check failed"

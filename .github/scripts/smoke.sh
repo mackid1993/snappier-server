@@ -7,11 +7,12 @@
 #   - the container downloads, verifies and starts Snappier Server and stays up;
 #   - the sign-in page answers with HTTP 200 on the published port, before and after the recordings, the API
 #     accepts the token, and the container's own health check passes;
-#   - the server runs as PUID:PGID, and FFmpeg and Comskip start;
+#   - every program the image needs starts, and no program, library or GPU driver in it misses a library;
+#   - the server runs as PUID:PGID;
 #   - two live recordings made at the same time are written and can be decoded: one of a steady channel, one of
 #     a channel that goes silent for 20 seconds again and again. Each must stay in one file;
-#   - a recording that ends becomes an .mkv the way a user's does: Snappier Server calls this image's FFmpeg
-#     wrapper, the .mkv holds the whole recording and plays, and the server removes the .ts;
+#   - a recording that ends becomes an .mkv the way a user's does: Snappier Server converts it with this image's
+#     FFmpeg, the .mkv plays, the server removes the .ts, and Comskip scans the .mkv to its end;
 #   - no Debian package in the image has an update waiting.
 # The recording that ends is of Big Buck Bunny, (c) 2008 Blender Foundation, www.bigbuckbunny.org, CC BY 3.0. It is
 # downloaded for the test only and is in neither the image nor the repository. If the site does not answer, a
@@ -89,25 +90,42 @@ updates="$(docker run --rm --entrypoint /bin/bash "$IMAGE" -c 'apt-get -qq -o AP
 grep '^Inst ' <<< "$updates" && fail "Debian packages in the image have updates waiting (listed above); build it again"
 echo "Debian packages: all up to date"
 
+# Nothing here is pinned, so an update may leave a program without a library it needs. A GPU driver would show that only
+# on a machine with that GPU, so the files are checked and not run.
+missing="$(docker run --rm --entrypoint /bin/bash "$IMAGE" -c '
+  lacks(){ ldd "$1" 2>/dev/null | sed -n "s|^[[:space:]]*\(.*\) => not found.*|$1 needs \1|p"; }
+  for p in bash curl jq unzip minisign tini gosu setsid ffmpeg ffprobe comskip.real; do
+    f="$(command -v "$p")" || { echo "$p is not in the image"; continue; }
+    lacks "$(readlink -f "$f")"
+  done
+  drivers="$(find /usr/lib -name "*_drv_video.so" -o -name "libmfx-gen.so.1.2")"
+  want="radeonsi_drv_video.so"
+  [ "$(dpkg --print-architecture)" != amd64 ] || want="$want iHD_drv_video.so i965_drv_video.so libmfx-gen.so.1.2"
+  for d in $want; do case "$drivers" in *"/$d"*) ;; *) echo "GPU driver $d is not in the image" ;; esac; done
+  for f in $drivers; do lacks "$f"; done' 2>&1)" \
+  || fail "the programs in the image could not be checked: $missing"
+[[ -z "$missing" ]] || fail "something the image needs is missing:"$'\n'"$missing"
+echo "Programs, libraries and GPU drivers: nothing missing"
+
 # The test channels: 9000 is steady; 9001 sends 20 seconds of video at once, says nothing for 20 seconds with the
 # connection open, and goes on with the next 20 seconds of video. Every connection gets its own run of the
 # channel. FFmpeg closes its listening socket once a client is in, so the next FFmpeg can take the port while the
 # first still serves: the server may look at the address first, or come back, and is let in either way.
 docker run -d --name "$SRC" --network "$NET" "${RUN_ARGS[@]}" --entrypoint /bin/bash "$IMAGE" -c '
   cd /tmp || exit 1
-  ffmpeg.real -nostdin -v error -f lavfi -i testsrc2=size=640x360:rate=30 -f lavfi -i sine=sample_rate=48000 -t 160 \
+  ffmpeg -nostdin -v error -f lavfi -i testsrc2=size=640x360:rate=30 -f lavfi -i sine=sample_rate=48000 -t 160 \
     -c:v libx264 -preset ultrafast -g 30 -c:a aac -f segment -segment_time 20 -segment_format mpegts lump%d.ts || exit 1
   film=lump0.ts
   if curl -fsSL -m 300 --retry 3 -o film.zip https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4.zip \
-     && unzip -q -o film.zip && ffmpeg.real -nostdin -v error -y -ss 60 -t 120 -i BigBuckBunny_320x180.mp4 -map 0:v:0 -map 0:a:0 -c copy film.ts; then
+     && unzip -q -o film.zip && ffmpeg -nostdin -v error -y -ss 60 -t 120 -i BigBuckBunny_320x180.mp4 -map 0:v:0 -map 0:a:0 -c copy film.ts; then
     film=film.ts; echo "the recording that ends: Big Buck Bunny" >&2
   else
     echo "the recording that ends: a TEST PATTERN, Big Buck Bunny could not be downloaded" >&2
   fi
-  film(){ exec ffmpeg.real -nostdin -v error -re -stream_loop -1 -i "$film" -c copy -flush_packets 1 -f mpegts -listen 1 "http://0.0.0.0:$1/live/u/p/1.ts"; }
-  steady(){ exec ffmpeg.real -nostdin -v error -re -stream_loop -1 -i lump0.ts -c copy -flush_packets 1 -f mpegts -listen 1 "http://0.0.0.0:$1/live/u/p/1.ts"; }
+  film(){ exec ffmpeg -nostdin -v error -re -stream_loop -1 -i "$film" -c copy -flush_packets 1 -f mpegts -listen 1 "http://0.0.0.0:$1/live/u/p/1.ts"; }
+  steady(){ exec ffmpeg -nostdin -v error -re -stream_loop -1 -i lump0.ts -c copy -flush_packets 1 -f mpegts -listen 1 "http://0.0.0.0:$1/live/u/p/1.ts"; }
   lumps(){ while :; do for n in 0 1 2 3 4 5 6 7; do cat "lump$n.ts" 2>/dev/null || exit; echo "$(date +%T) port $1: silent for 20 seconds" >&2; sleep 20; done; done; }
-  pauses(){ exec ffmpeg.real -v error -f mpegts -i pipe:0 -c copy -flush_packets 1 -f mpegts -listen 1 "http://0.0.0.0:$1/live/u/p/1.ts" < <(lumps "$1"); }
+  pauses(){ exec ffmpeg -v error -f mpegts -i pipe:0 -c copy -flush_packets 1 -f mpegts -listen 1 "http://0.0.0.0:$1/live/u/p/1.ts" < <(lumps "$1"); }
   listening(){ grep -q ":$(printf %04X "$1") 00000000:0000 0A" /proc/net/tcp; }
   channel(){
     while :; do
@@ -144,9 +162,9 @@ for version in "${VERSIONS[@]}"; do
 
   server="$(docker logs "$APP" 2>&1 | grep -m1 -o 'Starting Snappier Server.*')"
   [[ -n "$server" ]] || fail "$version: the start-up block is missing"
-  for program in ffmpeg ffmpeg.real ffprobe; do
+  for program in ffmpeg ffprobe; do
     line="$(docker exec "$APP" "$program" -version 2>&1 | head -1)"
-    [[ "$line" == "${program%.real} version "* ]] || fail "$version: $program does not start: $line"
+    [[ "$line" == "$program version "* ]] || fail "$version: $program does not start: $line"
   done
   echo "   ${line/ffprobe/FFmpeg and ffprobe}"
   line="$(docker exec "$APP" comskip.real --help 2>&1 | head -1)"
@@ -174,17 +192,17 @@ for version in "${VERSIONS[@]}"; do
   limit=$(( SECONDS + 240 ))
   until film="$(docker exec "$APP" bash -c 'cd /root/SnappierServer/Recordings && ls | grep "^SmokeFilm.*\.mkv$"')" && [[ -z "$(files SmokeFilm)" ]]; do
     running || fail "$version: the container stopped while a recording was converted"
-    (( SECONDS < limit )) || fail "$version: a finished recording was not converted: $(docker exec "$APP" bash -c 'ls -l /root/SnappierServer/Recordings; tail -40 /root/SnappierServer/logs/ffmpeg_wrapper.log' 2>&1)"
+    (( SECONDS < limit )) || fail "$version: a finished recording was not converted: $(docker exec "$APP" bash -c 'ls -l /root/SnappierServer/Recordings; ls /root/SnappierServer/logs' 2>&1)"
     sleep 3
   done
-  docker exec "$APP" bash -c 'grep -q "Remux finished: .*SmokeFilm" /root/SnappierServer/logs/ffmpeg_wrapper.log' \
-    || fail "$version: the finished recording was not converted by the FFmpeg wrapper"
-  # Up to 47 seconds at 24 pictures a second, less what the start takes; 25 seconds are enough here, since the
-  # wrapper has compared the .mkv with the whole .ts. Every picture is decoded, and so is the sound.
+  # Up to 47 seconds at 24 pictures a second, less what the start takes. Every picture is decoded, and so is the sound.
   converted="$(docker exec "$APP" bash -c 'cd /root/SnappierServer/Recordings && ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames -of csv=p=0 "$1" | tr -dc 0-9' _ "$film")"
   (( 10#0$converted >= 600 )) || fail "$version: only ${converted:-0} pictures of the converted recording can be decoded"
-  docker exec "$APP" ffmpeg.real -nostdin -v error -xerror -i "/root/SnappierServer/Recordings/$film" -map 0:a:0 -f null - \
+  docker exec "$APP" ffmpeg -nostdin -v error -xerror -i "/root/SnappierServer/Recordings/$film" -map 0:a:0 -f null - \
     || fail "$version: the converted recording has no sound that plays"
+  # Comskip exits with 0 (commercials found) or 1 (none found) after a complete scan.
+  scan="$(docker exec "$APP" bash -c 'mkdir -p /tmp/scan && comskip --ini="$COMSKIP_INI" --output=/tmp/scan "/root/SnappierServer/Recordings/$1" 2>&1; echo "exit $?"' _ "$film")"
+  [[ "$scan" == *$'\nexit '[01] ]] || fail "$version: Comskip did not finish its scan: $(tail -20 <<< "$scan")"
 
   limit=$(( SECONDS + 150 ))
   until [[ "$(docker inspect -f '{{.State.Health.Status}}' "$APP")" == healthy ]]; do
@@ -194,6 +212,6 @@ for version in "${VERSIONS[@]}"; do
   page || fail "$version: the sign-in page does not answer after the recordings (HTTP status: $code)"
   running || fail "$version: the container did not stay up"
   one_file
-  echo "   $server: page, API, health check and both recordings are fine (one file each; $steady pictures steady, $pause through 20-second pauses); a finished one became an .mkv of $converted pictures"
+  echo "   $server: page, API, health check and both recordings are fine (one file each; $steady pictures steady, $pause through 20-second pauses); a finished one became an .mkv of $converted pictures, and Comskip scanned it"
 done
 echo "smoke test passed: ${VERSIONS[*]}"

@@ -1,8 +1,8 @@
-# [mackid1993/snappier-server] Which GPU the container was given, for the FFmpeg and
-# Comskip wrappers (sourced by both). The split they apply:
-#   Intel:  video transcoding on Quick Sync; everything else (Comskip) on VA-API
-#   AMD:    VA-API for everything
-#   NVIDIA: NVENC for transcoding, NVDEC for everything else
+# [mackid1993/snappier-server] Which GPU the container was given, for entrypoint.sh and the
+# Comskip wrapper (sourced by both). The split they apply:
+#   Intel:  video encodes on VA-API; Comskip decodes with Quick Sync
+#   AMD:    video encodes on VA-API; Comskip on the CPU
+#   NVIDIA: NVENC for video encodes, NVDEC for Comskip
 # SNAPPIER_GPU=intel|amd|nvidia|none overrides the detection (and is how the
 # build tests exercise each vendor).
 

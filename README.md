@@ -52,21 +52,13 @@ TV guide. This image runs it in Docker on `amd64` and `arm64`.
   [download page](https://ffmpeg.org/download.html) links to, and verifies its checksum. It is the `gpl-shared` package
   of FFmpeg's current development version, for both `amd64` and `arm64`, and the only FFmpeg in the image. Comskip is
   built from upstream source against it.
-- **GPU support for Intel, AMD and NVIDIA.** Video encodes go to Quick Sync (Intel), VA-API (AMD) or NVENC (NVIDIA).
-  Each encoder is tested once with a single frame, and an encode the GPU cannot do stays on the CPU. Comskip decodes
-  with Quick Sync on Intel and NVDEC on NVIDIA; a GPU scan that fails is run again on the CPU. On AMD, Comskip runs on
-  the CPU. Stream copies never touch the GPU, and that covers everything Snappier Server does today: recording,
-  remuxing and catch-up.
+- **GPU support for Intel, AMD and NVIDIA.** Pass a GPU in and Snappier Server's own hardware encoding is switched on:
+  VA-API on Intel and AMD, NVENC on NVIDIA. If the GPU cannot do an encode, Snappier Server repeats it on the CPU.
+  Comskip decodes with Quick Sync on Intel and NVDEC on NVIDIA; a GPU scan that fails is run again on the CPU. On AMD,
+  Comskip runs on the CPU. Recording, remuxing and catch-up copy the stream and never touch the GPU.
 - **Comskip thread count** set with `COMSKIP_THREADS` (default 4).
 - **Interrupted commercial scans are finished.** A scan cut short by a container stop is run again after the next
   start. Snappier Server 2.0.8-5 and newer do this themselves; for older versions this image does it.
-- **Safer conversion to `.mkv`.** A recording is first converted in one stream-copy run that keeps the original audio.
-  If that fails, it runs once more with the audio re-encoded to AAC and every other stream copied, keeping audio and
-  video in sync. Free disk space is checked against the recording's size before starting, and half-written files are
-  removed. Provider logins in the command lines are masked in `logs/ffmpeg_wrapper.log`.
-  The new file replaces nothing until it is checked: it must hold the video and the sound of the whole recording and be
-  written to the disk. If anything cannot be checked, the conversion counts as failed and the original `.ts` stays.
-  Details are in `logs/ffmpeg_wrapper.log`.
 - **Not root.** The server runs as `PUID`:`PGID` (default `1000`:`1000`). At every start, ownership in the data folder
   is checked and fixed, then a write test runs. The user joins the group that owns `/dev/dri`.
 - **Closed by default.** The port is published only on `127.0.0.1` until you set `HOST_IP`. This matters because
@@ -77,9 +69,9 @@ TV guide. This image runs it in Docker on `amd64` and `arm64`.
   update status, the address to connect to), and health check lines and per-provider guide fetch lines are filtered
   out of the server's output.
 - **Monthly rebuilds** on the 1st of each month, without a build cache, with the newest FFmpeg, packages and sources.
-  Build-time tests fail the build if the wrappers, the helpers or the start-up script misbehave.
+  Build-time tests fail the build if Comskip's wrapper, the helper or the start-up script misbehaves.
 - **Every image is tested before it is published.** The finished image must start Snappier Server, its web page must
-  answer, and a test recording must work, on both `amd64` and `arm64`. If anything fails, nothing is published and
+  answer, a test recording must be made and converted to `.mkv`, and Comskip must scan it, on both `amd64` and `arm64`. If anything fails, nothing is published and
   `latest` stays as it was.
 
 ---
@@ -481,15 +473,6 @@ SNAPPIER_API_TOKEN=
 # The render node to use when the host has more than one under /dev/dri (for example two GPUs).
 # Default: the first matching render node
 #SNAPPIER_GPU_NODE=/dev/dri/renderD128
-
-
-# ----- REMUX_AUDIO_BITRATE ---------------------------------------------------------------------------
-# AAC bitrate for the second conversion run. A finished recording is converted to .mkv by copying
-# its streams; only if that copy fails is it run again with the audio re-encoded, at this bitrate.
-# If this line is not set, the older name CATCHUP_AUDIO_BITRATE is read. A value that is not a
-# bitrate (such as 192k, 384k or 256000) falls back to 384k, noted in logs/ffmpeg_wrapper.log.
-# Default: 384k
-#REMUX_AUDIO_BITRATE=384k
 ```
 
 </details>
@@ -1129,15 +1112,6 @@ SNAPPIER_API_TOKEN=
 #SNAPPIER_GPU_NODE=/dev/dri/renderD128
 
 
-# ----- REMUX_AUDIO_BITRATE ---------------------------------------------------------------------------
-# AAC bitrate for the second conversion run. A finished recording is converted to .mkv by copying
-# its streams; only if that copy fails is it run again with the audio re-encoded, at this bitrate.
-# If this line is not set, the older name CATCHUP_AUDIO_BITRATE is read. A value that is not a
-# bitrate (such as 192k, 384k or 256000) falls back to 384k, noted in logs/ffmpeg_wrapper.log.
-# Default: 384k
-#REMUX_AUDIO_BITRATE=384k
-
-
 # #####################################################################################################
 # PART 12: gluetun extras (keep these values unless you have a reason)
 # #####################################################################################################
@@ -1260,7 +1234,7 @@ data/
 ├── TVSeries/       # Downloaded series
 ├── PVR/            # Recording rules and schedules
 ├── epg/            # Cached TV guide
-├── logs/           # Server, FFmpeg and Comskip resume logs
+├── logs/           # Server and Comskip resume logs
 ├── Xtream/         # Provider channel catalog
 ├── certs/          # Mounted read-only into the server at /opt/SnappierServer/certs
 └── .snappier-cli/  # Downloaded Snappier Server builds (the newest three)
@@ -1278,12 +1252,12 @@ token of your choice; it is then written into `config.json` at every start.
 
 | GPU | Set in `.env` | Comskip decoding | Video encodes |
 |---|---|---|---|
-| Intel (Broadwell and newer) | `GPU_DEVICE=/dev/dri` | Quick Sync | Quick Sync |
+| Intel (Broadwell and newer) | `GPU_DEVICE=/dev/dri` | Quick Sync | VA-API |
 | AMD | `GPU_DEVICE=/dev/dri` | CPU | VA-API |
 | NVIDIA | `DOCKER_RUNTIME=nvidia` and `NVIDIA_VISIBLE_DEVICES=all` | NVDEC | NVENC |
 | None | nothing | CPU | CPU |
 
-- Each GPU encoder is tested once with a single frame. An encode the GPU cannot do stays on the CPU.
+- Video encodes are Snappier Server's own. If the GPU fails, it repeats the encode on the CPU.
 - A Comskip scan that fails on the GPU is run again on the CPU. Comskip's analysis itself always runs on the CPU; only
   decoding moves to the GPU.
 - Recording, remuxing and catch-up copy the stream without re-encoding, so they never use the GPU and barely use the
@@ -1299,7 +1273,7 @@ token of your choice; it is then written into `config.json` at every start.
 To check that an Intel or AMD GPU works, run this. It prints `GPU-OK` on success:
 
 ```bash
-docker exec snappier-server ffmpeg.real -hide_banner -loglevel error -init_hw_device vaapi=va:/dev/dri/renderD128 -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 3 -vf format=nv12,hwupload -c:v h264_vaapi -f null - && echo GPU-OK
+docker exec snappier-server ffmpeg -hide_banner -loglevel error -init_hw_device vaapi=va:/dev/dri/renderD128 -f lavfi -i testsrc2=size=1920x1080:rate=30 -t 3 -vf format=nv12,hwupload -c:v h264_vaapi -f null - && echo GPU-OK
 ```
 
 ---
@@ -1454,7 +1428,7 @@ off the CPU. If you do not skip commercials, switch **Enable Commercial Skipping
 | Log | Where |
 |---|---|
 | Container output (start-up summary, then the server's own output) | `docker logs snappier-server` |
-| Snappier Server and FFmpeg logs (`ffmpeg_wrapper.log`, provider logins masked) | `logs/` in the data folder |
+| Snappier Server logs | `logs/` in the data folder |
 | Resumed Comskip scans (Snappier Server older than 2.0.8-5) | `logs/comskip_resume.log` in the data folder |
 
 </details>
@@ -1534,7 +1508,7 @@ Defaults apply when a line is empty or missing. Every variable in `.env` reaches
 
 | Variable | Default | What it does |
 |---|---|---|
-| `GPU_DEVICE` | empty (`/dev/null`, no GPU) | Set `/dev/dri` for an Intel or AMD GPU. Intel: Quick Sync for video encodes and Comskip. AMD: VA-API video encodes, Comskip on the CPU. |
+| `GPU_DEVICE` | empty (`/dev/null`, no GPU) | Set `/dev/dri` for an Intel or AMD GPU. Intel: VA-API for video encodes, Quick Sync for Comskip. AMD: VA-API for video encodes, Comskip on the CPU. |
 | `DOCKER_RUNTIME` | empty (`runc`) | Set `nvidia` for an NVIDIA GPU (NVENC encodes, NVDEC for Comskip). Needs the NVIDIA driver and the NVIDIA Container Toolkit on the host. |
 | `NVIDIA_VISIBLE_DEVICES` | empty (`void`, no GPU) | Which NVIDIA GPU the container gets: `all`, or one GPU's UUID from `nvidia-smi -L`. Set it together with `DOCKER_RUNTIME=nvidia`. |
 | `NVIDIA_DRIVER_CAPABILITIES` | empty (`compute,video,utility`) | Driver parts passed in; `video` is what NVENC and NVDEC need. Leave it empty. |
@@ -1560,7 +1534,6 @@ Defaults apply when a line is empty or missing. Every variable in `.env` reaches
 |---|---|---|
 | `SNAPPIER_GPU` | detected | `intel`, `amd`, `nvidia` or `none`, if GPU detection guesses wrong. |
 | `SNAPPIER_GPU_NODE` | first matching render node | The `/dev/dri/renderD*` node to use when there are several. |
-| `REMUX_AUDIO_BITRATE` | `384k` | AAC bitrate for the second conversion run, used only when copying a recording's audio into `.mkv` fails and the audio is re-encoded. If it is not set, the older name `CATCHUP_AUDIO_BITRATE` is read. A value that is not a bitrate (such as `192k`, `384k` or `256000`) falls back to `384k`, with a line in `logs/ffmpeg_wrapper.log`. |
 
 **VPN** (`example.vpn.env` only; these are gluetun's own variables, see the
 [gluetun wiki](https://github.com/qdm12/gluetun-wiki))
