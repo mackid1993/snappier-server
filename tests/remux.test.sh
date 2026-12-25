@@ -1,7 +1,7 @@
 #!/bin/bash
 # Test for the FFmpeg wrapper's remux of a finished recording (.ts to .mkv) and its
-# pass-through of every other command. No network and no real FFmpeg: FFMPEG_REAL and
-# FFPROBE point at stand-in scripts. Fails unless:
+# pass-through of every other command. No network. FFMPEG_REAL and FFPROBE point at stand-in
+# scripts; the last part converts made-up recordings with the image's real FFmpeg. Fails unless:
 #   a remux        -> one run with the server's arguments unchanged, written to a hidden
 #                     temporary file that is then renamed to the .mkv;
 #   copy fails     -> its temporary file deleted, then a copy of usable streams ("-map N"
@@ -12,7 +12,11 @@
 #     or audio -> counted as a failure;
 #   an output without the input's video packets, an input that cannot be read to its end or
 #     described, an output the disk refuses -> a failure, and the server keeps the .ts;
-#   an existing .mkv -> never deleted by a failing, stopped or killed run;
+#   a recording whose picture or sound moves to another stream part-way -> a failure, as the first
+#     track of the .mkv holds only a part of it; streams side by side are fine;
+#   an existing .mkv -> never deleted by a failing, stopped or killed run; one newer than the .ts
+#     counts as done only if it holds the whole recording;
+#   a bitrate setting that is not a bitrate -> 384k, noted in the log;
 #   -n             -> no -y added; an existing .mkv kept and exit 0 without a run (as FFmpeg);
 #   too little space -> exit 1 and no FFmpeg run; free space unreadable or slow -> goes ahead;
 #   a dead run's leftover -> removed before the space check;
@@ -59,7 +63,8 @@ cd "$W" || exit 1
 #   hang      write "partial", record the process id in $W/pid.ffmpeg, wait
 #   slowstop  like hang, but on TERM keep writing for 2 s more, then exit 255
 # FAKE_FINAL names the final .mkv whose existence is recorded; FAKE_LINES makes the run
-# print that many numbered lines (and a carriage-return progress line) on stderr.
+# print that many numbered lines (and a carriage-return progress line) on stderr; FAKE_SAYS is
+# printed there as it is.
 cat > "$W/fake-ffmpeg" <<'EOF'
 #!/bin/bash
 W="${FAKE_DIR:?}"
@@ -82,6 +87,7 @@ existed=no; [[ -n "${FAKE_FINAL:-}" && -e "$FAKE_FINAL" ]] && existed=yes
 printf '%s|%s|%s\n' "$n" "$existed" "$*" >> "$W/calls"
 echo "fake ffmpeg run $n on stdout"
 echo "fake ffmpeg run $n on stderr" >&2
+[[ -z "${FAKE_SAYS:-}" ]] || echo "$FAKE_SAYS" >&2
 for ((k = 1; k <= ${FAKE_LINES:-0}; k++)); do echo "line $k" >&2; done
 [[ ${FAKE_LINES:-0} -gt 0 ]] && printf 'frame=1\rframe=2\rframe=3 last\n' >&2
 echo "$$" > "$W/lastpid"
@@ -111,6 +117,19 @@ cat > "$W/fake-ffprobe" <<'EOF'
 #!/bin/bash
 f="${!#}"; f="${f#file:}"
 echo "$*" >> "${FAKE_DIR:?}/probes"
+# Every packet of the recording with its place in the file, through a pipe: the first word of the
+# file says how the streams lie in it.
+if [[ "$*" == *packet=codec_type* ]]; then
+  t="$(head -c 6 | tr -d '\0 ')"; cat > /dev/null
+  # Places in the file are spread over the stand-in recording's size (100 bytes for these).
+  awk -v t="$t" 'function s(kind, i, n, from, to,   k) { for (k = 0; k < n; k++) print kind "," i "," int(from + (to - from) * k / n) }
+    BEGIN { e = 1e6
+      if (t == "VSPLIT" || t == "VLATER" || t == "PAUSE") s("video", 0, 4500, 0, e / 2); else s("video", 0, 9000, 0, e)
+      if (t == "VSPLIT") s("video", 2, 4500, e / 2, e)
+      if (t == "ASPLIT") { s("audio", 1, 3000, 0, e / 2); s("audio", 3, 3000, e / 2, e) } else s("audio", 1, 6000, 0, e)
+      if (t == "SIDES") { s("video", 2, 9000, 100, e); s("video", 4, 50, 0, e); s("audio", 3, 3000, e / 2, e) } }' | sort -s -t, -k3,3n
+  exit 0
+fi
 # Counting packets: the file comes in through a pipe.
 if [[ "$*" == *count_packets* ]]; then
   t="$(head -c 5 | tr -d '\0')"; cat > /dev/null
@@ -123,7 +142,10 @@ case "$(head -c 9 "$f" 2>/dev/null)" in
   VONLY) printf 'index=0\ncodec_type=video\nduration=4.000000\n' ;;
   AVIN) printf '0,h264,video\n1,aac,audio\n2,aac,audio\n' ;;
   MIXIN) printf '0,h264,video\n1,ac3,audio\n2,aac,audio\n' ;;
-  PLAIN*) printf '0,h264,video\n1,ac3,audio\n' ;;
+  VSPLIT*) printf '0,h264,video\n1,ac3,audio\n2,h264,video\n\n0,h264,video\n1,ac3,audio\n2,h264,video\n' ;;
+  ASPLIT*) printf '0,h264,video\n1,ac3,audio\n3,ac3,audio\n' ;;
+  SIDES*) printf '0,h264,video\n1,ac3,audio\n2,h264,video\n3,ac3,audio\n4,h264,video\n' ;;
+  PLAIN*|VLATER*|PAUSE*) printf '0,h264,video\n1,ac3,audio\n' ;;
   TTIN) printf '0,h264,video\n1,ac3,audio\n2,dvb_teletext,subtitle\n' ;;
   VIN) printf '0,h264,video\n' ;;
   PROGIN) printf '0,h264,video\n1,aac,audio\n2,ac3,audio\n3,aac,audio\n4,mp2,audio\n\n0,h264,video\n1,aac,audio\n2,ac3,audio\n3,aac,audio\n4,mp2,audio\n' ;;
@@ -229,6 +251,17 @@ plan 1 1 ok; rm -f "$OUT"
 XENV=(CATCHUP_AUDIO_BITRATE=256k); wrap -i "$IN" -map 0 -c copy "$OUT"; XENV=()
 has "$(call 3)" "-b:a 256k" "CATCHUP_AUDIO_BITRATE"
 
+for bad in high 384kbps 384m 0 0k -1 ""; do
+  plan 1 1 ok; rm -f "$OUT"; : > "$W/log"
+  XENV=(REMUX_AUDIO_BITRATE="$bad"); wrap -i "$IN" -map 0 -c copy "$OUT"; XENV=()
+  has "$(call 3)" "-b:a 384k" "REMUX_AUDIO_BITRATE='$bad'"
+  [[ -z "$bad" ]] || grep -q "'$bad' is not a bitrate" "$W/log" || fail "REMUX_AUDIO_BITRATE='$bad': not logged"
+done
+for good in 96k 1.5M 256000; do
+  plan 1 1 ok; rm -f "$OUT"; XENV=(REMUX_AUDIO_BITRATE="$good"); wrap -i "$IN" -map 0 -c copy "$OUT"; XENV=()
+  has "$(call 3)" "-b:a $good" "REMUX_AUDIO_BITRATE='$good'"
+done
+
 # 5. All fail: C's exit code, nothing at the output path, no temporary file.
 plan 3 5 7; rm -f "$OUT"
 wrap -i "$IN" -map 0 -c copy "$OUT"
@@ -279,6 +312,37 @@ plan ok ok ok; XENV=(PATH="$W/bin:$PATH" SYNC_SAYS="No space left on device"); w
 plan ok; XENV=(PATH="$W/bin:$PATH" SYNC_SAYS="Invalid argument"); wrap -i "$IN" -map 0 -c copy "$OUT"; XENV=()
 [[ $RC -eq 0 && "$(cat "$OUT")" == "GOOD 1" ]] || fail "file system without fsync: exit $RC"
 rm -f "$W/bin/sync" "$OUT"
+# The picture or the sound moves to another stream part-way: a copy holds one of the parts. Streams side by side, or one that starts later, are not that.
+# (These stand-in recordings have 1,000,000 bytes, the size the stand-in ffprobe goes by.)
+sized(){ printf '%-1000000s' "$1" > "$W/rec/split.ts"; }
+for t in VSPLIT:picture ASPLIT:sound VLATER:picture; do
+  sized "${t%:*}"; [[ $t != VLATER* ]] || XENV=(FAKE_SAYS="[in#0 @ 0x1] New video stream 0:2 at pos:500000 and DTS:41.4s")
+  plan ok ok ok; rm -f "$OUT"
+  wrap -i "$W/rec/split.ts" -map 0 -c copy "$OUT"; XENV=()
+  [[ $RC -eq 1 && $(calls) -eq 3 && ! -e "$OUT" ]] || fail "${t#*:} split over two streams: exit $RC, $(calls) runs"
+  grep -q "recording's ${t#*:} moves to another stream" "$W/log" || fail "${t#*:} split over two streams: not logged"
+  grep -q 'the .ts is kept' "$W/stderr" || fail "${t#*:} split over two streams: not said on stderr"
+  no_temps "$OUT" "${t#*:} split over two streams"
+done
+for t in SIDES PAUSE; do      # PAUSE: the picture is gone for a while and no other one starts
+  XENV=(FAKE_SAYS=$'  Stream #0:0 -> #0:0 (copy)\n  Stream #0:1 -> #0:1 (copy)')
+  sized "$t"; plan ok; rm -f "$OUT"; wrap -i "$W/rec/split.ts" -map 0 -c copy "$OUT"; XENV=()
+  [[ $RC -eq 0 && "$(cat "$OUT")" == "GOOD 1" ]] || fail "$t recording: exit $RC"
+done
+# The same pause with an .mkv newer than the .ts, and a first attempt that fails: the next one runs.
+printf 'SHORT' > "$OUT"; touch -d '1 hour ago' "$W/rec/split.ts"; plan 1 ok; wrap -i "$W/rec/split.ts" -map 0 -c copy "$OUT"
+[[ $RC -eq 0 && $(calls) -eq 2 && "$(cat "$OUT")" == "GOOD 2" ]] || fail "pause, older .mkv, attempt A failing: exit $RC, $(calls) runs"
+rm -f "$W/rec/split.ts" "$OUT"
+# An .mkv newer than the .ts: kept without a run when it is whole, made again when it is not.
+touch -d '1 hour ago' "$IN"; printf 'GOOD 0' > "$OUT"; plan ok; wrap -i "$IN" -map 0 -c copy "$OUT"
+[[ $RC -eq 0 && $(calls) -eq 0 && "$(cat "$OUT")" == "GOOD 0" ]] || fail "a whole .mkv newer than the .ts: exit $RC, $(calls) runs"
+for bad in SHORT MUTE; do
+  printf '%s' "$bad" > "$OUT"; plan ok; wrap -i "$IN" -map 0 -c copy "$OUT"
+  [[ $RC -eq 0 && $(calls) -eq 1 && "$(cat "$OUT")" == "GOOD 1" ]] || fail "a cut-off .mkv ($bad) newer than the .ts: exit $RC, $(calls) runs"
+  printf '%s' "$bad" > "$OUT"; plan 1 1 1; wrap -i "$IN" -map 0 -c copy "$OUT"
+  [[ $RC -ne 0 && "$(cat "$OUT")" == "$bad" ]] || fail "a cut-off .mkv ($bad), every attempt failing: exit $RC"
+done
+touch -d '1 day' "$IN"; rm -f "$OUT"
 # ffprobe cannot describe the input: nothing could be checked, so nothing is run.
 printf 'UNKNOWN' > "$W/rec/odd.ts"; plan ok
 wrap -i "$W/rec/odd.ts" -map 0 -c copy "$OUT"
@@ -675,4 +739,53 @@ live=$!; wait "$live"
 [[ "$(cat "$W/live.pid")" == "$live" ]] || fail "live recording: FFmpeg did not replace the wrapper"
 [[ "$(cat "$W/live.args")" == "$(printf '%s\n' "${live_args[@]}")" ]] || fail "live recording: the command was changed: $(tr '\n' ' ' < "$W/live.args")"
 
-echo "remux test passed: temporary output renamed only after a check, existing .mkv never touched, -n, usable-streams copy then re-encode fallback, the input's video and audio kept, C's exit code, space check (statfs, time-limited, after leftovers), no TMPDIR needed, strict remux detection, exec pass-through, libfdk_aac mapping, seven stop signals, stop during ffprobe, SIGKILL and leftovers, stop-restart race, stop after the rename, time limit, data streams, credential masking, sourcing, logging and rotation"
+# 13. The real FFmpeg and ffprobe of the image, on made-up recordings of 40 seconds.
+if [[ -x /usr/bin/ffmpeg.real && -x /usr/bin/ffprobe ]]; then
+  FF=(/usr/bin/ffmpeg.real -nostdin -v error -y); V="$W/real"; mkdir -p "$V"
+  real(){ LOG_FILE="$V/log" bash "$FFW" -y -i "$1" -c copy "$2" > /dev/null 2> "$V/err" < /dev/null; }
+  shown(){ /usr/bin/ffprobe -v error -select_streams v:0 -count_packets -show_entries stream=nb_read_packets -of csv=p=0 "$1" | head -1 | tr -dc 0-9; }
+  "${FF[@]}" -f lavfi -i testsrc2=size=320x180:rate=30 -f lavfi -i sine=sample_rate=48000 -t 40 \
+    -c:v libx264 -preset ultrafast -g 30 -c:a aac "$V/a.ts" || fail "real FFmpeg: no test recording"
+  real "$V/a.ts" "$V/a.mkv" || fail "real FFmpeg: a recording was not converted: $(tail -5 "$V/log")"
+  [[ "$(shown "$V/a.mkv")" == 1200 ]] || fail "real FFmpeg: $(shown "$V/a.mkv") of 1200 pictures in the .mkv"
+  "${FF[@]}" -xerror -i "$V/a.mkv" -f null - || fail "real FFmpeg: the .mkv does not play"
+  # The clock starts over at a splice: still one picture and one sound.
+  cat "$V/a.ts" "$V/a.ts" > "$V/clock.ts"; real "$V/clock.ts" "$V/clock.mkv" || fail "real FFmpeg: clock restart: $(tail -5 "$V/log")"
+  [[ "$(shown "$V/clock.mkv")" == 2400 ]] || fail "real FFmpeg: clock restart: $(shown "$V/clock.mkv") of 2400 pictures"
+  # Two sounds side by side.
+  "${FF[@]}" -i "$V/a.ts" -map 0:v -map 0:a -map 0:a -c copy "$V/two.ts"; real "$V/two.ts" "$V/two.mkv" || fail "real FFmpeg: two languages: $(tail -5 "$V/log")"
+  # Two languages that both start late, and an extra one that starts late: nothing is split.
+  "${FF[@]}" -i "$V/a.ts" -itsoffset 15 -i "$V/a.ts" -map 0:v -map 1:a -map 1:a -c copy -t 40 "$V/late.ts"
+  "${FF[@]}" -i "$V/a.ts" -itsoffset 20 -i "$V/a.ts" -map 0:v -map 0:a -map 1:a -c copy -t 40 "$V/extra.ts"
+  for n in late extra; do real "$V/$n.ts" "$V/$n.mkv" || fail "real FFmpeg: $n.ts was refused: $(grep Check "$V/log" | tail -3)"; done
+  # Other stream numbers from a point on: for everything, or for the sound only. Early, in the middle,
+  # near the end, and only for a while. The .ts must be kept.
+  "${FF[@]}" -copyts -i "$V/a.ts" -c copy -mpegts_start_pid 0x300 "$V/b.ts"
+  "${FF[@]}" -copyts -i "$V/a.ts" -map 0:v -map 0:a -c copy -streamid 0:256 -streamid 1:900 "$V/c.ts"
+  cut(){ "${FF[@]}" -ss "$2" -t "$3" -i "$V/$1.ts" -map 0:v -map 0:a -c copy "${@:5}" "$V/$4.ts"; }
+  P=(-streamid 0:768 -streamid 1:769); S=(-streamid 0:256 -streamid 1:900)
+  for at in 4 13 27; do cut a 0 "$at" "h$at"; cut a "$at" 40 "p$at" "${P[@]}"; cut a "$at" 40 "s$at" "${S[@]}"
+    cat "$V/h$at.ts" "$V/p$at.ts" > "$V/all$at.ts"; cat "$V/h$at.ts" "$V/s$at.ts" > "$V/sound$at.ts"; done
+  cat "$V/a.ts" "$V/b.ts" > "$V/pid.ts"; cat "$V/a.ts" "$V/c.ts" > "$V/sound.ts"; cat "$V/a.ts" "$V/b.ts" "$V/a.ts" > "$V/middle.ts"
+  # Every stream is listed from the start, but the picture and the sound move from one pair to the other.
+  "${FF[@]}" -i "$V/h13.ts" -itsoffset 13 -i "$V/p13.ts" -map 0:v -map 0:a -map 1:v -map 1:a -c copy "$V/listed.ts"
+  # A larger picture that FFmpeg prefers ends half-way; a small one runs through.
+  "${FF[@]}" -i "$V/a.ts" -f lavfi -t 20 -i testsrc2=size=640x360:rate=30 -map 0:v -map 1:v -map 0:a -c copy -c:v:1 libx264 -preset:v:1 ultrafast "$V/larger.ts"
+  for n in pid sound middle all4 all13 all27 sound4 sound13 sound27 listed; do
+    [[ -s "$V/$n.ts" ]] || fail "real FFmpeg: $n.ts was not made"
+    if real "$V/$n.ts" "$V/$n.mkv"; then fail "real FFmpeg: $n.ts, whose streams change part-way, was called converted: $(grep -E 'Check|Remux f' "$V/log" | tail -3)"; fi
+    [[ -s "$V/$n.ts" && ! -e "$V/$n.mkv" ]] || fail "real FFmpeg: $n.ts: an .mkv was left"
+  done
+  if real "$V/larger.ts" "$V/larger.mkv"; then
+    (( $(shown "$V/larger.mkv") > 1100 )) || fail "real FFmpeg: larger.ts: the .mkv shows $(shown "$V/larger.mkv") of 1200 pictures"
+  fi
+  # A cut-off .mkv newer than its .ts.
+  touch -d '10 minutes ago' "$V/a.ts"; head -c $(( $(stat -c %s "$V/a.mkv") / 3 )) "$V/a.mkv" > "$V/cut"; mv "$V/cut" "$V/a.mkv"
+  real "$V/a.ts" "$V/a.mkv" || fail "real FFmpeg: cut-off .mkv: $(tail -5 "$V/log")"
+  [[ "$(shown "$V/a.mkv")" == 1200 ]] || fail "real FFmpeg: a cut-off .mkv was kept: $(shown "$V/a.mkv") of 1200 pictures"
+  REAL="real FFmpeg conversions"
+else
+  echo "remux test: no /usr/bin/ffmpeg.real here, real conversions skipped" >&2; REAL="real conversions SKIPPED"
+fi
+
+echo "remux test passed: $REAL, temporary output renamed only after a check, existing .mkv never touched, -n, usable-streams copy then re-encode fallback, the input's video and audio kept, C's exit code, space check (statfs, time-limited, after leftovers), no TMPDIR needed, strict remux detection, exec pass-through, libfdk_aac mapping, seven stop signals, stop during ffprobe, SIGKILL and leftovers, stop-restart race, stop after the rename, time limit, data streams, credential masking, sourcing, logging and rotation"
