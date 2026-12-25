@@ -132,11 +132,6 @@ RUN chmod +x /usr/local/bin/comskip \
 COPY scripts/comskip_resume.sh /opt/scripts/comskip_resume.sh
 RUN chmod +x /opt/scripts/comskip_resume.sh
 
-# EXPERIMENTAL, OFF unless STITCH_RECORDINGS=true: joins a recording that was split into several files.
-# Not part of Snappier Server; see the README. Plain bash, awk, jq and FFmpeg; nothing is installed for it.
-COPY scripts/stitch.sh /opt/scripts/stitch.sh
-RUN chmod +x /opt/scripts/stitch.sh
-
 # Source record: every component built into this image, with its source and version.
 COPY --from=comskip-build /usr/local/share/snappier-server/SOURCES /tmp/SOURCES
 RUN mkdir -p /usr/share/doc/snappier-server \
@@ -165,7 +160,6 @@ RUN bash /tmp/tests/comskip-wrapper.test.sh /usr/local/bin/comskip \
  && bash /tmp/tests/gpu-split.test.sh /usr/local/bin/ffmpeg /usr/local/bin/comskip \
  && bash /tmp/tests/comskip-resume.test.sh /opt/scripts/comskip_resume.sh \
  && bash /tmp/tests/remux.test.sh /usr/local/bin/ffmpeg \
- && bash /tmp/tests/stitch.test.sh /opt/scripts/stitch.sh \
  && bash /tmp/tests/entrypoint.test.sh /usr/local/bin/entrypoint.sh \
  && rm -rf /tmp/tests
 

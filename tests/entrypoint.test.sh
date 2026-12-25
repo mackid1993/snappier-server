@@ -13,8 +13,6 @@
 #   the server is exec'd (same process id) from its folder with the required arguments
 #   plus the entrypoint's own, with TZ and the heap settings in its environment;
 #   the comskip_resume helper runs in the background without holding up the start;
-#   the experimental stitcher is silent and does not run unless STITCH_RECORDINGS is true, and then
-#   is announced as unsupported and started in the background with the data folder;
 #   every line the entrypoint prints itself fits the start-up block layout (rule, section
 #   title, indented line), and the block ends with "Starting Snappier Server <version>";
 #   the address block follows HOST_IP, HOST_PORT and PUBLIC_BASE_URL;
@@ -214,41 +212,6 @@ grep -qF 'Address the app is given (PUBLIC_BASE_URL): http://192.168.1.50:8000' 
 SNAPPIER_API_TOKEN="$TOKEN" HOST_IP=10.0.0.2 run_ep
 no_token "address block"
 ep_lines_ok "address block"
-
-# 9. The experimental recording stitcher: off by default, and when on it is announced, started in the
-# background with the data folder, and never holds up the start.
-cat > "$W/stitch.sh" <<'EOF'
-#!/bin/bash
-echo "$*" > "${FAKE_DIR:?}/stitch.args"
-echo "fake stitch output"
-sleep 1
-EOF
-export ENTRYPOINT_TEST_STITCH="$W/stitch.sh"
-rm -f "$W/stitch.args"; echo '{}' > "$CFG"
-run_ep
-sleep 0.5
-grep -qi 'stitcher' "$W/out" "$W/err" && fail "the stitcher was mentioned although STITCH_RECORDINGS is not set"
-[[ ! -e "$W/stitch.args" ]] || fail "the stitcher ran although STITCH_RECORDINGS is not set"
-STITCH_RECORDINGS=false run_ep; sleep 0.5
-[[ ! -e "$W/stitch.args" ]] || fail "the stitcher ran with STITCH_RECORDINGS=false"
-ep_lines_ok "stitcher off"
-STITCH_RECORDINGS=true run_ep
-[[ $ELAPSED -lt 2 ]] || fail "the start waited for the stitcher (${ELAPSED}s)"
-grep -q 'NOT PART OF SNAPPIER SERVER' "$W/out" || fail "the stitcher's warning is missing"
-grep -q 'NOT SUPPORTED by Snappy Code' "$W/out" || fail "the warning does not identify the unsupported helper"
-grep -q 'DELETES source pieces' "$W/out" || fail "the warning does not disclose source-file deletion"
-grep -q 'gaps and jumps' "$W/out" || fail "the warning does not disclose missing footage"
-grep -q 'CAN CORRUPT FILES OR DESTROY RECORDINGS, EVEN WHEN CHECKS PASS.' "$W/out" || fail "the warning does not disclose corruption and loss"
-grep -q 'Keep independent backups.' "$W/out" || fail "the warning does not require independent backups"
-grep -qi 'does not know about' "$W/out" && fail "the warning makes an unsupported claim about developer awareness"
-grep -qE 'Stitcher: +started' "$W/out" || fail "the stitcher's start is not logged"
-for _ in $(seq 30); do [[ -e "$W/stitch.args" ]] && break; sleep 0.1; done
-[[ "$(cat "$W/stitch.args" 2>/dev/null)" == "--dir $D/Recordings --config $CFG" ]] || fail "the stitcher's arguments: $(cat "$W/stitch.args" 2>/dev/null)"
-sleep 1.5
-grep -q 'fake stitch output' "$D/logs/stitch.log" || fail "the stitcher's output is not in logs/stitch.log"
-grep -q 'fake stitch output' "$W/out" || fail "the stitcher's output does not reach the container log"
-sed -i '/^fake stitch output$/d' "$W/out"; ep_lines_ok "stitcher on"
-unset ENTRYPOINT_TEST_STITCH
 
 # 8. Missing server program: exit 1, an error, every line in the block layout.
 SERVER="$SRVDIR/not-there" run_ep

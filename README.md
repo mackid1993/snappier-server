@@ -32,7 +32,6 @@ TV guide. This image runs it in Docker on `amd64` and `arm64`.
 - [Your files](#your-files)
 - [GPU acceleration](#gpu-acceleration)
 - [Commercial detection](#commercial-detection)
-- [Recording stitcher (experimental, unsupported)](#recording-stitcher-experimental-unsupported)
 - [On a VPS](#on-a-vps)
 - [Everyday commands](#everyday-commands)
 - [Troubleshooting](#troubleshooting)
@@ -154,13 +153,6 @@ services:
       # Only with DOCKER_RUNTIME=nvidia and the NVIDIA Container Toolkit on the host.
       NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-void}" # Which NVIDIA GPU the container gets: all, or one GPU's UUID from nvidia-smi -L. Left alone it is void (no GPU)
       NVIDIA_DRIVER_CAPABILITIES: "${NVIDIA_DRIVER_CAPABILITIES:-compute,video,utility}" # Driver parts passed in. video is what NVENC and NVDEC need. Left alone it is compute,video,utility
-      # ── EXPERIMENTAL: RECORDING STITCHER (OFF) ──────────────────────────────
-      # Not part of Snappier Server; NOT SUPPORTED by Snappy Code, its development team.
-      # Deletes source pieces after checking the merged recording. Missing footage leaves gaps or jumps.
-      # DANGER: CAN CORRUPT FILES OR DESTROY RECORDINGS even when checks pass. Keep backups.
-      # No support or warranty. Use entirely at your own risk.
-      # Opt in only after reading the experimental section at the bottom of example.env or example.vpn.env.
-      STITCH_RECORDINGS: "${STITCH_RECORDINGS:-false}" # false: never runs or touches files. true: CAN CORRUPT FILES OR DESTROY RECORDINGS and deletes the original pieces after checks. Read the README warning first
       # Snappier's own settings (guide, recordings, commercial detection and so on) are made in its dashboard and saved in config.json, not here.
 
     # ── Storage ─────────────────────────────────────────────────────────────
@@ -498,46 +490,6 @@ SNAPPIER_API_TOKEN=
 # bitrate (such as 192k, 384k or 256000) falls back to 384k, noted in logs/ffmpeg_wrapper.log.
 # Default: 384k
 #REMUX_AUDIO_BITRATE=384k
-
-
-# #####################################################################################################
-# PART 9: EXPERIMENTAL AND UNSUPPORTED: recording stitcher (optional, off)
-# #####################################################################################################
-
-# !!! EXPERIMENTAL AND UNSUPPORTED. CAN CORRUPT OR DESTROY RECORDINGS. USE AT YOUR OWN RISK. !!!
-# This Docker-image helper is not part of Snappier Server and is not supported by Snappy Code,
-# the development team behind Snappier IPTV and Snappier Server. Do not contact them for stitcher support.
-# After checking a merged recording, it DELETES the source pieces and their associated files.
-# Missing footage from a server restart or connection loss cannot be restored: expect gaps and jumps.
-# !!! WARNING: THIS CAN CORRUPT FILES OR DESTROY RECORDINGS. CHECKS DO NOT PREVENT EVERY FAILURE. !!!
-# A successful check does not guarantee a playable or valid result. Keep independent backups of
-# anything you cannot afford to lose before enabling it.
-# No support or warranty is provided. Leave false below unless you accept these risks; change to true
-# only to opt in.
-
-
-# ----- STITCH_RECORDINGS -----------------------------------------------------------------------------
-# When Snappier Server restarts in the middle of a recording (an update, a reboot, a nightly backup that
-# stops containers), or loses its connection to your provider, it carries on in a new file
-# (name.part2.mkv, name.part3.mkv ...). Snappier Server's own catch-up recovery is the primary way to
-# get a whole recording back; this is the fallback for what that does not recover.
-#   false  nothing runs; no file is touched. The default.
-#   true   at start and then every 30 minutes, recordings split into several files are found by their
-#          names, the pieces are compared packet by packet, and they are joined into ONE file named
-#          like the first piece. The result is checked, and only then are the pieces DELETED and
-#          Comskip is run on the new file (if commercial detection is on in the dashboard).
-# Time the server was down is NOT recoverable: where pieces do not overlap they are joined end to end,
-# so the file has a JUMP CUT there. Anything that does not fit is left exactly as it is.
-# Memory: it reads every piece, and Linux keeps what it read in spare memory for a while. While it works on a
-# recording, the container's memory figure can rise by the size of all its pieces, often many GB. That memory is
-# given back when the recording is done, joined or not.
-# Read the README section "Recording stitcher" before turning this on. Progress is logged to
-#   docker logs snappier-server        and        DATA_DIR/logs/stitch.log
-# Default: false
-# false is safe: the stitcher does not run or touch files. To opt in, change false to true.
-# true accepts the risk of file corruption, recording loss, gaps, jumps, and deletion of the
-# original pieces after checks.
-STITCH_RECORDINGS=false
 ```
 
 </details>
@@ -728,13 +680,6 @@ services:
       # Only with DOCKER_RUNTIME=nvidia and the NVIDIA Container Toolkit on the host.
       NVIDIA_VISIBLE_DEVICES: "${NVIDIA_VISIBLE_DEVICES:-void}" # Which NVIDIA GPU the container gets: all, or one GPU's UUID from nvidia-smi -L. Left alone it is void (no GPU)
       NVIDIA_DRIVER_CAPABILITIES: "${NVIDIA_DRIVER_CAPABILITIES:-compute,video,utility}" # Driver parts passed in. video is what NVENC and NVDEC need. Left alone it is compute,video,utility
-      # ── EXPERIMENTAL: RECORDING STITCHER (OFF) ──────────────────────────────
-      # Not part of Snappier Server; NOT SUPPORTED by Snappy Code, its development team.
-      # Deletes source pieces after checking the merged recording. Missing footage leaves gaps or jumps.
-      # DANGER: CAN CORRUPT FILES OR DESTROY RECORDINGS even when checks pass. Keep backups.
-      # No support or warranty. Use entirely at your own risk.
-      # Opt in only after reading the experimental section at the bottom of example.env or example.vpn.env.
-      STITCH_RECORDINGS: "${STITCH_RECORDINGS:-false}" # false: never runs or touches files. true: CAN CORRUPT FILES OR DESTROY RECORDINGS and deletes the original pieces after checks. Read the README warning first
       # Snappier's own settings (guide, recordings, commercial detection and so on) are made in its dashboard and saved in config.json, not here.
 
     # ── Storage ─────────────────────────────────────────────────────────────
@@ -1252,46 +1197,6 @@ BLOCK_MALICIOUS=off
 # Snappier Server does not need it.
 # Default: off
 HTTPPROXY=off
-
-
-# #####################################################################################################
-# PART 13: EXPERIMENTAL AND UNSUPPORTED: recording stitcher (optional, off)
-# #####################################################################################################
-
-# !!! EXPERIMENTAL AND UNSUPPORTED. CAN CORRUPT OR DESTROY RECORDINGS. USE AT YOUR OWN RISK. !!!
-# This Docker-image helper is not part of Snappier Server and is not supported by Snappy Code,
-# the development team behind Snappier IPTV and Snappier Server. Do not contact them for stitcher support.
-# After checking a merged recording, it DELETES the source pieces and their associated files.
-# Missing footage from a server restart or connection loss cannot be restored: expect gaps and jumps.
-# !!! WARNING: THIS CAN CORRUPT FILES OR DESTROY RECORDINGS. CHECKS DO NOT PREVENT EVERY FAILURE. !!!
-# A successful check does not guarantee a playable or valid result. Keep independent backups of
-# anything you cannot afford to lose before enabling it.
-# No support or warranty is provided. Leave false below unless you accept these risks; change to true
-# only to opt in.
-
-
-# ----- STITCH_RECORDINGS -----------------------------------------------------------------------------
-# When Snappier Server restarts in the middle of a recording (an update, a reboot, a nightly backup that
-# stops containers), or loses its connection to your provider, it carries on in a new file
-# (name.part2.mkv, name.part3.mkv ...). Snappier Server's own catch-up recovery is the primary way to
-# get a whole recording back; this is the fallback for what that does not recover.
-#   false  nothing runs; no file is touched. The default.
-#   true   at start and then every 30 minutes, recordings split into several files are found by their
-#          names, the pieces are compared packet by packet, and they are joined into ONE file named
-#          like the first piece. The result is checked, and only then are the pieces DELETED and
-#          Comskip is run on the new file (if commercial detection is on in the dashboard).
-# Time the server was down is NOT recoverable: where pieces do not overlap they are joined end to end,
-# so the file has a JUMP CUT there. Anything that does not fit is left exactly as it is.
-# Memory: it reads every piece, and Linux keeps what it read in spare memory for a while. While it works on a
-# recording, the container's memory figure can rise by the size of all its pieces, often many GB. That memory is
-# given back when the recording is done, joined or not.
-# Read the README section "Recording stitcher" before turning this on. Progress is logged to
-#   docker logs snappier-server        and        DATA_DIR/logs/stitch.log
-# Default: false
-# false is safe: the stitcher does not run or touch files. To opt in, change false to true.
-# true accepts the risk of file corruption, recording loss, gaps, jumps, and deletion of the
-# original pieces after checks.
-STITCH_RECORDINGS=false
 ```
 
 </details>
@@ -1570,79 +1475,6 @@ To also reset Snappier Server's settings, delete `data/config.json` before start
 
 ---
 
-## Recording stitcher (experimental, unsupported)
-
-> [!CAUTION]
-> **UNSUPPORTED EXPERIMENT. IT CAN CORRUPT FILES OR DESTROY RECORDINGS, EVEN WHEN ITS CHECKS PASS.**
-> This is not part of Snappier Server, and it is not supported by Snappy Code.
->
-> - This helper exists in this Docker image only. It is **not supported by Snappy Code**, the development team
->   behind Snappier IPTV and Snappier Server. Do not contact them for stitcher support.
-> - Missing footage from a server restart or connection loss **cannot be restored**. Joined recordings can have
->   gaps and jumps where that footage is missing.
-> - **There is a real risk of file corruption or complete recording loss.** Verification cannot detect every
->   problem or guarantee a valid, playable result. Keep independent backups of anything you cannot afford to lose
->   **before enabling it**. The original pieces are deleted after checks, so they are not a backup afterward.
-> - It comes with **no support and no warranty**. Issues, questions and requests about it are not accepted.
-> - It is **off by default**. Turning it on is entirely **at your own risk**.
-> - It **deletes files** in your Recordings folder (the pieces, once the joined file has passed its checks). Keep a backup
->   of anything you cannot lose.
-
-**What it is for.** When Snappier Server restarts in the middle of a recording (an update, a reboot, a nightly backup that
-stops containers), or loses its connection to your provider, the recording carries on in a new file: `Show.mkv`,
-`Show.part2.mkv`, `Show.part3.mkv`, and so on. Snappier Server's own catch-up recovery is the primary way to get a whole
-recording back, and it is the one to rely on. The stitcher is a fallback for the recordings that recovery does not make whole:
-it joins the pieces into **one file**, so you do not end up with a show spread over four, five or thirty files.
-
-**There will be jump cuts.** While the server is down nobody is recording, so that time does not exist in any file and cannot
-be recovered. Where two pieces do not overlap, the stitcher joins them end to end, and the picture jumps forward at that point.
-That is expected, not a fault. A recording that was cut by a restart is never going to be seamless.
-
-**Turning it on.** In `.env`, set:
-
-```ini
-STITCH_RECORDINGS=true
-```
-
-then run `docker compose up -d`. Left at `false` (the default), nothing runs and no file is ever touched. The start-up log of the
-container then prints a clearly marked block saying the stitcher is on.
-
-**What it does.**
-
-1. Shortly after the container starts, and then every 30 minutes, it scans the Recordings folder. The log says how many recording
-   files it saw and how many recordings are split into several files.
-2. The files of one recording are found by their names: everything before `.partN` (or ` (catch-up)`) is the recording's own id,
-   so the pieces of a recording are exactly the files that share it. No guessing from titles or times.
-3. Every piece is a copy of the same provider stream, so where two pieces overlap their video packets are identical. The stitcher
-   compares the packets (size and CRC) to place every piece on one timeline, uses overlapping time once, and joins pieces that
-   do not overlap end to end. A catch-up copy of the whole window, if the server made one, is used as the main piece, and the
-   live pieces inside it are redundant. Leftover `.ts` files are converted to `.mkv` first, the way the server does.
-4. The joined file is built beside the originals and **checked before anything is deleted**: its video packets must equal the
-   plan packet for packet, it must have the same streams, its audio must span its video without a hole or a repeat at the joins,
-   and the joins and both ends must decode.
-   Then FFmpeg plays 10 seconds on each side of **every join** and samples of the rest. If playback
-   stops, pictures are missing, or a join has clearly more decoding errors than the pieces had there, nothing is deleted.
-5. Only then does it take the recording's own name, and the other pieces, their commercial marks and their metadata are deleted.
-   Comskip then runs on the new file, if commercial detection is on in the dashboard.
-
-**What it leaves alone, with the reason in the log.** A recording that is still scheduled or running, and one with any file
-written in the last 15 minutes. Pieces whose video or audio format differs from the others. Pieces it cannot put in order with
-certainty. Overlaps that do not match exactly, and any piece that holds something the joined file would not have, or would have
-twice. Anything that fails the check. If the free space is too small, it does nothing. When it cannot join a recording reliably,
-it leaves every file of that recording as it is. Pieces with a gap between them are joined only 6 hours after the last one was
-written, because Snappier Server may still fetch a complete copy. The stitcher never changes a recording
-unless the checked result exists.
-
-**Where to look.** `docker logs snappier-server` and `DATA_DIR/logs/stitch.log` show every scan, each recording with its plan,
-and the result of each check.
-
-**Limits.** It needs free space in the Recordings folder of about twice the size of the joined file while it works. Reading
-every piece takes time on a large library; it runs at the lowest CPU and disk priority. Linux keeps what it read in spare
-memory, so while it works on a recording the container's memory figure can rise by the size of all its pieces, often many
-GB. That memory is given back when the recording is done, joined or not. It is tested here on synthetic and real
-recordings, not on every provider and every stream, which is the reason it is off by default. If the stitcher misbehaves, set
-`STITCH_RECORDINGS=false` and run `docker compose up -d`; nothing else stays behind.
-
 ## Advanced
 
 <details>
@@ -1729,12 +1561,6 @@ Defaults apply when a line is empty or missing. Every variable in `.env` reaches
 | `SNAPPIER_GPU` | detected | `intel`, `amd`, `nvidia` or `none`, if GPU detection guesses wrong. |
 | `SNAPPIER_GPU_NODE` | first matching render node | The `/dev/dri/renderD*` node to use when there are several. |
 | `REMUX_AUDIO_BITRATE` | `384k` | AAC bitrate for the second conversion run, used only when copying a recording's audio into `.mkv` fails and the audio is re-encoded. If it is not set, the older name `CATCHUP_AUDIO_BITRATE` is read. A value that is not a bitrate (such as `192k`, `384k` or `256000`) falls back to `384k`, with a line in `logs/ffmpeg_wrapper.log`. |
-
-**Experimental and unsupported** (not part of Snappier Server; not supported by its developer; see [Recording stitcher](#recording-stitcher-experimental-unsupported))
-
-| Variable | Default | What it does |
-|---|---|---|
-| `STITCH_RECORDINGS` | `false` | **Experimental: can corrupt files or destroy recordings even when checks pass.** Joins split recordings and deletes the original pieces after checks. Keep independent backups. Off by default. At your own risk. |
 
 **VPN** (`example.vpn.env` only; these are gluetun's own variables, see the
 [gluetun wiki](https://github.com/qdm12/gluetun-wiki))

@@ -9,11 +9,8 @@
 # Settings: TZ (default UTC, passed on to the server), SNAPPIER_API_TOKEN (written into
 # config.json as api_token, never printed), HOST_IP, HOST_PORT and PUBLIC_BASE_URL (only
 # printed), SNAPPIER_SERVER_VERSION (set by snappier-select.sh, shown in the banner).
-# STITCH_RECORDINGS (default false): true starts the experimental stitcher. It CAN CORRUPT FILES OR
-# DESTROY RECORDINGS even when checks pass, and deletes original pieces after checks. Keep backups. It is NOT
-# part of Snappier Server (see the README).
 # Test-only overrides (tests/entrypoint.test.sh): ENTRYPOINT_TEST_DATA_DIR,
-# ENTRYPOINT_TEST_CONFIG, ENTRYPOINT_TEST_SERVER, ENTRYPOINT_TEST_COMSKIP, ENTRYPOINT_TEST_STITCH.
+# ENTRYPOINT_TEST_CONFIG, ENTRYPOINT_TEST_SERVER, ENTRYPOINT_TEST_COMSKIP.
 
 set -euo pipefail
 
@@ -21,7 +18,6 @@ DATA_DIR="${ENTRYPOINT_TEST_DATA_DIR:-/root/SnappierServer}"
 CONFIG_FILE="${ENTRYPOINT_TEST_CONFIG:-$DATA_DIR/config.json}"
 SERVER_BIN="${ENTRYPOINT_TEST_SERVER:-/opt/SnappierServer/snappier-server-cli}"
 COMSKIP_RESUME="${ENTRYPOINT_TEST_COMSKIP:-/opt/scripts/comskip_resume.sh}"
-STITCH="${ENTRYPOINT_TEST_STITCH:-/opt/scripts/stitch.sh}"
 SERVER_DIR="$(dirname -- "$SERVER_BIN")"
 SERVER_PORT=8000
 SERVER_HOST=0.0.0.0
@@ -161,28 +157,6 @@ if [[ -f "$COMSKIP_RESUME" && -x "$COMSKIP_RESUME" ]]; then
   if ! { : >> "$out"; } 2>/dev/null; then out=/dev/null; fi
   ( setsid "$COMSKIP_RESUME" < /dev/null >> "$out" 2>&1 & )
 fi
-
-# EXPERIMENTAL, off unless STITCH_RECORDINGS is true. Not part of Snappier Server. It runs detached like
-# the helper above; its output goes to the container log and to logs/stitch.log.
-case "${STITCH_RECORDINGS:-false}" in
-  true|TRUE|True|1|yes|YES|Yes|on|ON|On)
-    section "Recording stitcher (EXPERIMENTAL)"
-    log "UNSUPPORTED EXPERIMENT. NOT PART OF SNAPPIER SERVER; NOT SUPPORTED by Snappy Code."
-    log "Do not contact the Snappier IPTV and Snappier Server development team for stitcher support."
-    log "It joins split recordings and DELETES source pieces and associated files after checking the result."
-    log "Missing footage from a restart or connection loss cannot be restored; expect gaps and jumps."
-    log "WARNING: CAN CORRUPT FILES OR DESTROY RECORDINGS, EVEN WHEN CHECKS PASS."
-    log "Verification does not guarantee a valid or playable result. Keep independent backups."
-    log "No support or warranty is provided. Use entirely at your own risk."
-    if [[ -f "$STITCH" ]]; then
-      out="$DATA_DIR/logs/stitch.log"
-      if ! { : >> "$out"; } 2>/dev/null; then out=/dev/null; fi
-      ( setsid bash "$STITCH" --dir "$DATA_DIR/Recordings" --config "$CONFIG_FILE" 2>&1 < /dev/null | tee -a "$out" & )
-      item "Stitcher:" "started in the background (log: $out)"
-    else
-      item "Stitcher:" "WARNING: $STITCH is missing; not started"
-    fi ;;
-esac
 
 # A packaged Node.js program; merging large TV guides needs a big heap. Which variable it
 # reads depends on how it was packaged, so all three are set.

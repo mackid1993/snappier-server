@@ -8,13 +8,13 @@ on:
     # releases need no rebuild.
     - cron: '0 5 1 * *'
   # Manual builds from the Actions tab. Pushes never build. A manual build of
-  # any branch other than main and stitch builds and tests the image without publishing it.
+  # any branch other than main builds and tests the image without publishing it.
   workflow_dispatch:
 
 env:
   REGISTRY: ghcr.io
-  # Only main publishes (latest and a dated tag), and the stitch branch (the tag "stitch" only, for testing).
-  PUBLISH: ${{ github.ref == 'refs/heads/main' || github.ref == 'refs/heads/stitch' }}
+  # Only main publishes (latest and a dated tag).
+  PUBLISH: ${{ github.ref == 'refs/heads/main' }}
 
 permissions: {}
 
@@ -132,7 +132,7 @@ jobs:
   merge:
     needs: [prepare, build]
     # Only after the build and the smoke test have passed on both architectures.
-    if: needs.build.result == 'success' && (github.ref == 'refs/heads/main' || github.ref == 'refs/heads/stitch')
+    if: needs.build.result == 'success' && github.ref == 'refs/heads/main'
     permissions:
       packages: write
     runs-on: ubuntu-latest
@@ -168,11 +168,7 @@ jobs:
           done
           platforms="$(docker buildx imagetools create --dry-run "${SOURCES[@]}" | jq -r '[.manifests[].platform | .os + "/" + .architecture] | sort | join(" ")')"
           [[ "$platforms" == "linux/amd64 linux/arm64" ]] || { echo "The image would hold: ${platforms:-nothing}"; exit 1; }
-          if [[ "$GITHUB_REF" == refs/heads/main ]]; then
-            TAGS=(latest "${{ needs.prepare.outputs.version }}")
-          else
-            TAGS=(stitch)
-          fi
+          TAGS=(latest "${{ needs.prepare.outputs.version }}")
           docker buildx imagetools create "${TAGS[@]/#/--tag=${IMAGE}:}" "${SOURCES[@]}"
           # Read every tag back: it must hold exactly the two tested images.
           for tag in "${TAGS[@]}"; do
