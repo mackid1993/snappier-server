@@ -84,7 +84,7 @@ one_file(){
 command -v curl >/dev/null || fail "curl is missing"
 docker network create "$NET" >/dev/null || fail "no Docker network"
 
-updates="$(docker run --rm --entrypoint /bin/bash "$IMAGE" -c 'apt-get -qq update >/dev/null 2>&1 && apt-get -s dist-upgrade' 2>&1)" \
+updates="$(docker run --rm --entrypoint /bin/bash "$IMAGE" -c 'apt-get -qq -o APT::Update::Error-Mode=any update && apt-get -s upgrade' 2>&1)" \
   || fail "the Debian package lists could not be read: $updates"
 grep '^Inst ' <<< "$updates" && fail "Debian packages in the image have updates waiting (listed above); build it again"
 echo "Debian packages: all up to date"

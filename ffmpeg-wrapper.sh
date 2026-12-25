@@ -450,8 +450,7 @@ remux_server_args(){
   for ((i = 0; i < n; i++)); do
     a="${ARGS[i]}"; next="${ARGS[i+1]}"
     if [[ "$a" == -i ]]; then
-      # Sound that starts seconds after the picture is only recognized with a longer look.
-      [[ "$1" == A || $inputs -gt 0 ]] || server+=(-analyzeduration 30000000 -probesize 50000000)
+      [[ "$1" == A || $inputs -gt 0 ]] || server+=("${REMUX_LOOK[@]}")
       inputs=$((inputs + 1))
     fi
     [[ "$a" == -map ]] && maps=1
@@ -474,70 +473,67 @@ remux_server_args(){
   fi
 }
 
-# Reads the .mkv $1 to its end and sets COUNTED to the packets of its first picture track, the one
-# a player shows (0: no video). Fails when the file cannot be read to its end, which FFmpeg and
-# ffprobe do not report: both stop at a read error and exit 0.
+# Reads the .mkv $1 to its end and sets COUNTED to the packets of its first picture track and
+# COUNTED_SOUND to those of its first sound track, the ones a player uses (0: none). Fails when the
+# file cannot be read to its end, which FFmpeg and ffprobe do not report: both stop at a read error
+# and exit 0.
 COUNTED=0
+COUNTED_SOUND=0
 remux_count(){
   # shellcheck disable=SC2016 # expanded by the inner bash
-  capture "$REMUX_TIMEOUT" bash -c 'set -o pipefail; cat -- "$1" | "$2" -v error -select_streams v:0 -count_packets \
-    -show_entries stream=index,nb_read_packets -of csv=p=0 pipe:0' _ "$1" "$FFPROBE" || return 1
-  COUNTED="$(awk -F, '$2 ~ /^[0-9]+$/ && $2 > n { n = $2 } END { print n + 0 }' <<< "$CAPTURED")"
+  capture "$REMUX_TIMEOUT" bash -c 'set -o pipefail; cat -- "$1" | "$2" -v error -count_packets \
+    -show_entries stream=index,codec_type,nb_read_packets -of csv=p=0 pipe:0' _ "$1" "$FFPROBE" || return 1
+  read -r COUNTED COUNTED_SOUND <<< "$(awk -F, '($2 in n) || $3 !~ /^[0-9]+$/ { next } { n[$2] = $3 }
+    END { print n["video"] + 0, n["audio"] + 0 }' <<< "$CAPTURED")"
 }
 
-# Reads the recording to its end once, with the same failure, and sets _remux_scan to its size in
-# KiB and a line "index kind packets elsewhere silence" for each video and audio stream. A channel
-# can change its stream numbers part-way; a copy then holds only one of the parts. "elsewhere" is
-# how many packets another stream of the kind had while this one had none for a while (100 packets,
-# some 2 seconds). Streams side by side have none of that, and neither has a pause of the channel.
-# "silence" is the longest stretch of the file, in KiB, without this stream: ffprobe passes over a
-# stream that starts later, so that is all there is to see of one (remux_judge).
+# Reads the recording to its end, with the same failure, and sets _remux_scan to a line "index kind
+# packets elsewhere" for each video and audio stream. "elsewhere" is how many packets another stream
+# of the kind had while this one had none for a while (100 packets, some 2 seconds): the picture or
+# the sound may have moved there, and a copy of this one is only a part.
+# A stream that starts after FFmpeg's look at the file is in no list and in no copy. FFmpeg reports
+# it, and _remux_late then names its kind. It may be the rest of the picture or sound under another
+# number (a channel that changes its streams) or an extra language; the two cannot be told apart
+# with certainty, so either one keeps the .ts.
+REMUX_LOOK=(-analyzeduration 30000000 -probesize 50000000)     # sound may start seconds after the picture
 _remux_scan=""
+_remux_late=""
 remux_scan_input(){
   # shellcheck disable=SC2016 # expanded by the inner bash
-  capture "$REMUX_TIMEOUT" bash -c 'set -o pipefail; size="$(wc -c < "$1")" || exit 1
-    cat -- "$1" | "$2" -v error -show_entries packet=codec_type,stream_index,pos -of csv=p=0 pipe:0 | awk -F, -v size="$size" "$3"' _ "$REMUX_INPUT" "$FFPROBE" '
+  capture "$REMUX_TIMEOUT" bash -c 'set -o pipefail; f="$1" p="$2" a="$3"; shift 3
+    cat -- "$f" | "$p" -v error "$@" -show_entries packet=codec_type,stream_index -of csv=p=0 pipe:0 | awk -F, "$a"' _ "$REMUX_INPUT" "$FFPROBE" '
     ($1 == "video" || $1 == "audio") && $2 ~ /^[0-9]+$/ {
       k = $2
       if (!(k in kind)) { for (o in kind) if (kind[o] == $1) run[k, o] = n[o]; kind[k] = $1 }
       n[k]++
-      for (o in kind) if (o != k && kind[o] == $1) { run[o, k]++; if (run[k, o] >= 100) away[k, o] += run[k, o]; run[k, o] = 0 }
-      if ($3 ~ /^[0-9]+$/) { if ($3 - at[k] > gap[k]) gap[k] = $3 - at[k]; at[k] = $3 + 0 } }
+      for (o in kind) if (o != k && kind[o] == $1) { run[o, k]++; if (run[k, o] >= 100) away[k, o] += run[k, o]; run[k, o] = 0 } }
     END {
-      print int(size / 1024)
       for (k in kind) {
-        if (size - at[k] > gap[k]) gap[k] = size - at[k]
         most = 0
         for (o in kind) if (o != k && kind[o] == kind[k]) { a = away[k, o] + (run[k, o] >= 100 ? run[k, o] : 0); if (a > most) most = a }
-        print k, kind[k], n[k], most, int(gap[k] / 1024)
-      } }' || return 1
-  [[ "$CAPTURED" =~ ^[0-9]+$'\n' ]] || return 1
+        print k, kind[k], n[k], most
+      } }' "${REMUX_LOOK[@]}" || return 1
   _remux_scan="$CAPTURED"
+  # shellcheck disable=SC2016 # expanded by the inner bash
+  capture "$REMUX_TIMEOUT" bash -c 'set -o pipefail; f="$1" ff="$2"; shift 2
+    cat -- "$f" | LC_ALL=C "$ff" -hide_banner -nostats -loglevel info "$@" -f mpegts -i pipe:0 -map "0:v?" -map "0:a?" -c copy -f null - 2>&1 |
+      sed -n -E "s/.*New (video|audio) stream .*/\1/p" | sort -u' _ "$REMUX_INPUT" "$FFMPEG_REAL" "${REMUX_LOOK[@]}" || return 1
+  _remux_late="${CAPTURED//$'\n'/ }"
 }
 
-# For the kind $1 (video, audio), sets NEED to the packets of the stream that was copied, and
-# succeeds when that stream holds only a part of the picture or sound. $2 is its number; without
-# one, any stream that holds only a part counts. More than 300 packets and 0.1% elsewhere are a
-# part. _remux_late names the kinds of which streams may start later.
+# For the kind $1 (video, audio), sets NEED to the packets the copy of input stream $2 must hold, and
+# succeeds when that stream has only a part of the picture or sound. Without a known number the
+# largest stream counts, and any stream with only a part.
 NEED=0
-_remux_late=""
 remux_judge(){
-  local late=0 answer
-  (( $(grep ",$1\$" <<< "$_remux_in_types" | sort -u | wc -l) <= $(grep -c "^[0-9]* $1 " <<< "$_remux_scan") )) || late=1
-  [[ "$_remux_late" != *"$1"* ]] || late=1
-  answer="$(awk -v kind="$1" -v want="$2" -v late="$late" '
-    NR == 1 { size = $1; next }
+  local answer
+  answer="$(awk -v kind="$1" -v want="$2" '
     $2 != kind { next }
-    { if ($3 > max) max = $3; n[$1] = $3 }
+    { if ($3 > max) max = $3 }
     want == "" || $1 == want {
-      found = 1; lost = $4
-      if (late && $5 < size) { x = $3 * $5 / (size - $5); if (x > lost) lost = x }
-      all = $3 + lost; ok = 300 + all / 1000; if (ok > all / 2) ok = all / 2
-      if (lost > ok) part = 1 }
-    END {
-      need = max; for (k in n) if (n[k] >= max / 10 && n[k] < need) need = n[k]
-      if (want != "") { need = n[want]; if (!found) part = 1 }
-      print need + 0, part + 0 }' <<< "$_remux_scan")"
+      n = $3; all = $3 + $4; ok = 300 + all / 1000; if (ok > all / 2) ok = all / 2
+      if ($4 > ok) part = 1 }
+    END { print (want != "" && n != "" ? n : max) + 0, part + 0 }' <<< "$_remux_scan")"
   NEED="${answer% *}"
   [[ "${answer#* }" == 1 ]]
 }
@@ -550,47 +546,58 @@ remux_allowed(){
   echo "$allowed"
 }
 
-# Decodes the sound of file $1 (its stream $2, such as 0:1) and sets COUNTED to its length in bytes of 8 kHz mono (8000 a
+# Decodes the sound of file $1 (its stream $2, such as 0:1; more words are input options) and sets
+# COUNTED to its length in bytes of 8 kHz mono (8000 a
 # second). A copied .mkv can hold every packet and still go silent: it keeps the first AAC
 # layout only, so after a channel changes from stereo to 5.1 nothing decodes any more.
 remux_sound(){
   # shellcheck disable=SC2016 # expanded by the inner bash
-  capture "$REMUX_TIMEOUT" bash -c '"$2" -nostdin -v quiet -i "file:$1" -map "$3" -vn -sn -dn -ac 1 -ar 8000 -f u8 pipe:1 | wc -c' _ "$1" "$FFMPEG_REAL" "$2" || return 1
+  capture "$REMUX_TIMEOUT" bash -c 'f="$1" ff="$2" m="$3"; shift 3
+    "$ff" -nostdin -v quiet "$@" -i "file:$f" -map "$m" -vn -sn -dn -ac 1 -ar 8000 -f u8 pipe:1 | wc -c' _ "$1" "$FFMPEG_REAL" "$2" "${@:3}" || return 1
   COUNTED="${CAPTURED//[[:space:]]/}"
   [[ "$COUNTED" =~ ^[0-9]+$ ]]
 }
 
 # True when the .mkv $1 holds the whole input and is on the disk (remux_allowed says how many
-# pictures may be missing). Of the sound, a tenth may differ (damaged packets). $2 and $3 are the
-# input's streams that became its first picture and its first sound, empty when not known.
+# pictures may be missing). Of the sound, 300 packets or 1% may be missing from a copy, and a tenth
+# may decode differently (damaged packets). $2 and $3 are the input's streams that became its first
+# picture and its first sound, empty when not known; $4 is 1 when the sound was re-encoded.
 remux_whole(){
-  local out="$1" video="$2" audio="$3" packets=0 need
+  local out="$1" video="$2" audio="$3" need sound allowed
   if [[ -z "$_remux_scan" ]] && ! remux_scan_input; then
     [[ -n "$_remux_stop" ]] || _remux_unreadable=1
     log "Check failed: $REMUX_INPUT could not be read to its end"
     return 1
   fi
-  if remux_judge audio "$audio"; then
-    log "Check failed: the recording's sound moves to another stream part-way, and the .mkv holds one of them"
+  if [[ -n "$_remux_late" ]]; then
+    log "Check failed: another ${_remux_late% } stream starts part-way through the recording, and a copy would leave it out"
     return 1
   fi
+  if remux_judge audio "$audio"; then
+    log "Check failed: the recording's sound is split over several streams, and the .mkv would play only one of them"
+    return 1
+  fi
+  sound=$NEED
   if remux_judge video "$video"; then
-    log "Check failed: the recording's picture moves to another stream part-way, and the .mkv holds one of them"
+    log "Check failed: the recording's picture is split over several streams, and the .mkv would play only one of them"
     return 1
   fi
   need=$NEED
-  if (( need > 0 )); then
-    remux_count "$out" || { log "Check failed: the output could not be read to its end"; return 1; }
-    if (( COUNTED < need - $(remux_allowed "$need") )); then
-      log "Check failed: the output holds $COUNTED of the input's $need video packets"
-      return 1
-    fi
-    packets=$COUNTED
+  remux_count "$out" || { log "Check failed: the output could not be read to its end"; return 1; }
+  if (( COUNTED < need - $(remux_allowed "$need") )); then
+    log "Check failed: the output holds $COUNTED of the input's $need video packets"
+    return 1
+  fi
+  need="$COUNTED of $need"
+  allowed=$(( sound / 100 > 300 ? sound / 100 : 300 )); (( allowed <= sound / 2 )) || allowed=$(( sound / 2 ))
+  if [[ "${4:-0}" != 1 ]] && (( COUNTED_SOUND < sound - allowed )); then
+    log "Check failed: the output holds $COUNTED_SOUND of the input's $sound sound packets"
+    return 1
   fi
   if [[ "$_remux_in_types" == *,audio$'\n'* ]]; then
     audio="0:${audio:-a:0}"
     if [[ "$_remux_in_sound" != "$audio "* ]]; then
-      remux_sound "$REMUX_INPUT" "$audio" || { log "Check failed: the input's sound could not be measured"; return 1; }
+      remux_sound "$REMUX_INPUT" "$audio" "${REMUX_LOOK[@]}" || { log "Check failed: the input's sound could not be measured"; return 1; }
       _remux_in_sound="$audio $COUNTED"
     fi
     remux_sound "$out" 0:a:0 || { log "Check failed: the output's sound could not be measured"; return 1; }
@@ -606,14 +613,14 @@ remux_whole(){
     log "Check failed: the output could not be written to the disk"
     return 1
   fi
-  log "Check passed: $packets of $need video packets, all of the sound, written to the disk"
+  log "Check passed: $need video packets, all of the sound, written to the disk"
 }
 
 # Runs one attempt: the real FFmpeg with the given arguments (output last), then the check
 # of its output. Sets REMUX_RC to FFmpeg's exit code, or 1 when FFmpeg exited 0 but the
 # output failed the check. Returns 0 only for a good output.
 remux_attempt(){
-  local label="$1" started out=/dev/null line streams=0 duration="" missing="" t block stamp from_video from_audio
+  local label="$1" started out=/dev/null line streams=0 duration="" missing="" t block stamp from_video="" from_audio=""
   shift
   log "Attempt $label: $FFMPEG_REAL $(quote_args "$@")"
   # FFmpeg's output goes to a private file for the log; without one it is not logged.
@@ -649,11 +656,8 @@ remux_attempt(){
     } 2>/dev/null
     rm -f -- "$block" 2>/dev/null
   fi
-  # FFmpeg says which stream went where ("Stream #0:3 -> #0:1 (copy)"), and which ones started too
-  # late to be copied. Without its output every stream is checked as if it were the one.
-  _remux_late="video audio"; from_video=""; from_audio=""
+  # FFmpeg says which stream went where: "Stream #0:3 -> #0:1 (copy)".
   if [[ "$out" != /dev/null ]]; then
-    _remux_late="$(LC_ALL=C sed -n -E 's/.*New (video|audio) stream .*/\1/p' -- "$out" 2>/dev/null | sort -u | tr '\n' ' ')"
     while read -r line; do
       t="$(awk -F, -v i="$line" '$1 == i { print $3; exit }' <<< "$_remux_in_types")"
       if [[ "$t" == video && -z "$from_video" ]]; then from_video="$line"; fi
@@ -691,7 +695,7 @@ remux_attempt(){
       # A duration above 0: a plain decimal number with a non-zero digit in it.
       if [[ $streams -ge 1 && -z "$missing" && "$duration" =~ ^[0-9]*\.?[0-9]+$ && "$duration" =~ [1-9] ]]; then
         log "Check passed: $streams stream(s), ${duration}s"
-        if remux_whole "$_remux_tmp" "$from_video" "$from_audio"; then
+        if remux_whole "$_remux_tmp" "$from_video" "$from_audio" "$([[ $label != C ]] || echo 1)"; then
           remux_exit_if_stopped
           return 0
         fi
@@ -709,13 +713,17 @@ remux_attempt(){
 # ffprobe finds neither video nor audio.
 remux_input_types(){
   [[ -z "$_remux_in_types" ]] || return 0
-  capture "$REMUX_INPUT_TIMEOUT" "$FFPROBE" -v error -show_entries stream=index,codec_name,codec_type -of csv=p=0 "file:$REMUX_INPUT" || return 1
+  capture "$REMUX_INPUT_TIMEOUT" "$FFPROBE" -v error "${REMUX_LOOK[@]}" -show_entries stream=index,codec_name,codec_type -of csv=p=0 "file:$REMUX_INPUT" || return 1
   [[ "$CAPTURED" == *,video* || "$CAPTURED" == *,audio* ]] || return 1
   _remux_in_types=$'\n'"$CAPTURED"$'\n'
 }
 
-# True when another attempt is pointless because the input itself cannot be read.
+# True when another attempt is pointless because of the input itself.
 remux_give_up(){
+  if [[ -n "$_remux_late" ]]; then
+    log "Remux failed: no copy can hold all of this recording; the .ts, which does, is kept"
+    return 0
+  fi
   [[ $_remux_unreadable -eq 1 ]] || return 1
   log "Remux failed: the input is damaged or its disk does not answer; it is kept as it is"
 }
@@ -760,7 +768,6 @@ run_remux(){
   if [[ -s "$REMUX_OUTPUT" && ( ! -e "$REMUX_INPUT" || "$REMUX_OUTPUT" -nt "$REMUX_INPUT" ) ]]; then
     # With the .ts still there the .mkv is checked first: a conversion that was cut off (by an older
     # image or another program) leaves one that is newer, too.
-    _remux_late="video audio"
     if [[ ! -e "$REMUX_INPUT" ]] || { remux_input_types && remux_whole "$REMUX_OUTPUT" "" ""; }; then
       log "Remux not run: $REMUX_OUTPUT was already made from this recording"
       return 0

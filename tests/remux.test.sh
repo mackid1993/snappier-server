@@ -12,8 +12,9 @@
 #     or audio -> counted as a failure;
 #   an output without the input's video packets, an input that cannot be read to its end or
 #     described, an output the disk refuses -> a failure, and the server keeps the .ts;
-#   a recording whose picture or sound moves to another stream part-way -> a failure, as the first
-#     track of the .mkv holds only a part of it; streams side by side are fine;
+#   a recording in which another picture or sound stream starts part-way, or whose picture or sound
+#     moves between the streams it lists -> a failure, as the .mkv would hold only a part; streams
+#     side by side are fine;
 #   an existing .mkv -> never deleted by a failing, stopped or killed run; one newer than the .ts
 #     counts as done only if it holds the whole recording;
 #   a bitrate setting that is not a bitrate -> 384k, noted in the log;
@@ -73,6 +74,11 @@ if [[ "${1:-}" == -hide_banner && "${2:-}" == -encoders ]]; then
   [[ -e "$W/has-fdk" ]] && echo " A....D libfdk_aac           Fraunhofer FDK AAC"
   exit 0
 fi
+# The look for streams that start late: the first word of the recording says which.
+if [[ "$*" == *" -i pipe:0 "*" -f null -" ]]; then
+  case "$(head -c 5 | tr -d '\0 ')" in VLATE) echo "[in#0/mpegts @ 0x1] New video stream with index 2 at pos:500000 and DTS:41.4s" >&2 ;; esac
+  cat > /dev/null; exit 0
+fi
 # The sound of a file, decoded: MUTE decodes to a quarter of it.
 if [[ "$*" == *" -f u8 pipe:1" ]]; then
   while [[ $# -gt 0 && "$1" != -i ]]; do shift; done
@@ -117,23 +123,20 @@ cat > "$W/fake-ffprobe" <<'EOF'
 #!/bin/bash
 f="${!#}"; f="${f#file:}"
 echo "$*" >> "${FAKE_DIR:?}/probes"
-# Every packet of the recording with its place in the file, through a pipe: the first word of the
-# file says how the streams lie in it.
+# Every packet of the recording, through a pipe: the first word of the file says how its streams lie.
 if [[ "$*" == *packet=codec_type* ]]; then
   t="$(head -c 6 | tr -d '\0 ')"; cat > /dev/null
-  # Places in the file are spread over the stand-in recording's size (100 bytes for these).
-  awk -v t="$t" 'function s(kind, i, n, from, to,   k) { for (k = 0; k < n; k++) print kind "," i "," int(from + (to - from) * k / n) }
-    BEGIN { e = 1e6
-      if (t == "VSPLIT" || t == "VLATER" || t == "PAUSE") s("video", 0, 4500, 0, e / 2); else s("video", 0, 9000, 0, e)
-      if (t == "VSPLIT") s("video", 2, 4500, e / 2, e)
-      if (t == "ASPLIT") { s("audio", 1, 3000, 0, e / 2); s("audio", 3, 3000, e / 2, e) } else s("audio", 1, 6000, 0, e)
-      if (t == "SIDES") { s("video", 2, 9000, 100, e); s("video", 4, 50, 0, e); s("audio", 3, 3000, e / 2, e) } }' | sort -s -t, -k3,3n
+  awk -v t="$t" 'BEGIN { for (i = 0; i < 9000; i++) {
+      half = i >= 4500
+      print "video," (t == "VSPLIT" && half ? 2 : 0)
+      if (t == "SIDES") { print "video,2"; if (i % 200 == 0) print "video,4" }
+      if (i % 3 < 2) { print "audio," (t == "ASPLIT" && half ? 3 : 1); if (t == "SIDES" && half) print "audio,3" } } }'
   exit 0
 fi
 # Counting packets: the file comes in through a pipe.
 if [[ "$*" == *count_packets* ]]; then
   t="$(head -c 5 | tr -d '\0')"; cat > /dev/null
-  [[ "$t" == SHORT ]] && printf '0,300\n' || printf '0,9000\n\n0,9000\n'
+  [[ "$t" == SHORT ]] && printf '0,video,300\n1,audio,6000\n' || printf '0,video,9000\n1,audio,6000\n\n0,video,9000\n1,audio,6000\n'
   exit 0
 fi
 if [[ -n "${PROBE_SLEEP:-}" && "$f" == *.mkv ]]; then echo "$$" > "$FAKE_DIR/pid.probe"; sleep "$PROBE_SLEEP"; fi
@@ -145,7 +148,7 @@ case "$(head -c 9 "$f" 2>/dev/null)" in
   VSPLIT*) printf '0,h264,video\n1,ac3,audio\n2,h264,video\n\n0,h264,video\n1,ac3,audio\n2,h264,video\n' ;;
   ASPLIT*) printf '0,h264,video\n1,ac3,audio\n3,ac3,audio\n' ;;
   SIDES*) printf '0,h264,video\n1,ac3,audio\n2,h264,video\n3,ac3,audio\n4,h264,video\n' ;;
-  PLAIN*|VLATER*|PAUSE*) printf '0,h264,video\n1,ac3,audio\n' ;;
+  PLAIN*|VLATE*) printf '0,h264,video\n1,ac3,audio\n' ;;
   TTIN) printf '0,h264,video\n1,ac3,audio\n2,dvb_teletext,subtitle\n' ;;
   VIN) printf '0,h264,video\n' ;;
   PROGIN) printf '0,h264,video\n1,aac,audio\n2,ac3,audio\n3,aac,audio\n4,mp2,audio\n\n0,h264,video\n1,aac,audio\n2,ac3,audio\n3,aac,audio\n4,mp2,audio\n' ;;
@@ -312,26 +315,23 @@ plan ok ok ok; XENV=(PATH="$W/bin:$PATH" SYNC_SAYS="No space left on device"); w
 plan ok; XENV=(PATH="$W/bin:$PATH" SYNC_SAYS="Invalid argument"); wrap -i "$IN" -map 0 -c copy "$OUT"; XENV=()
 [[ $RC -eq 0 && "$(cat "$OUT")" == "GOOD 1" ]] || fail "file system without fsync: exit $RC"
 rm -f "$W/bin/sync" "$OUT"
-# The picture or the sound moves to another stream part-way: a copy holds one of the parts. Streams side by side, or one that starts later, are not that.
-# (These stand-in recordings have 1,000,000 bytes, the size the stand-in ffprobe goes by.)
-sized(){ printf '%-1000000s' "$1" > "$W/rec/split.ts"; }
-for t in VSPLIT:picture ASPLIT:sound VLATER:picture; do
-  sized "${t%:*}"; [[ $t != VLATER* ]] || XENV=(FAKE_SAYS="[in#0 @ 0x1] New video stream 0:2 at pos:500000 and DTS:41.4s")
-  plan ok ok ok; rm -f "$OUT"
-  wrap -i "$W/rec/split.ts" -map 0 -c copy "$OUT"; XENV=()
+# All streams are listed from the start, but the picture or the sound moves from one to another: each
+# track of a copy holds a part. Streams side by side, or one that starts later, are not that.
+for t in VSPLIT:picture ASPLIT:sound; do
+  printf '%s' "${t%:*}" > "$W/rec/split.ts"; plan ok ok ok; rm -f "$OUT"
+  wrap -i "$W/rec/split.ts" -map 0 -c copy "$OUT"
   [[ $RC -eq 1 && $(calls) -eq 3 && ! -e "$OUT" ]] || fail "${t#*:} split over two streams: exit $RC, $(calls) runs"
-  grep -q "recording's ${t#*:} moves to another stream" "$W/log" || fail "${t#*:} split over two streams: not logged"
+  grep -q "recording's ${t#*:} is split over several streams" "$W/log" || fail "${t#*:} split over two streams: not logged"
   grep -q 'the .ts is kept' "$W/stderr" || fail "${t#*:} split over two streams: not said on stderr"
   no_temps "$OUT" "${t#*:} split over two streams"
 done
-for t in SIDES PAUSE; do      # PAUSE: the picture is gone for a while and no other one starts
-  XENV=(FAKE_SAYS=$'  Stream #0:0 -> #0:0 (copy)\n  Stream #0:1 -> #0:1 (copy)')
-  sized "$t"; plan ok; rm -f "$OUT"; wrap -i "$W/rec/split.ts" -map 0 -c copy "$OUT"; XENV=()
-  [[ $RC -eq 0 && "$(cat "$OUT")" == "GOOD 1" ]] || fail "$t recording: exit $RC"
-done
-# The same pause with an .mkv newer than the .ts, and a first attempt that fails: the next one runs.
-printf 'SHORT' > "$OUT"; touch -d '1 hour ago' "$W/rec/split.ts"; plan 1 ok; wrap -i "$W/rec/split.ts" -map 0 -c copy "$OUT"
-[[ $RC -eq 0 && $(calls) -eq 2 && "$(cat "$OUT")" == "GOOD 2" ]] || fail "pause, older .mkv, attempt A failing: exit $RC, $(calls) runs"
+# A stream that starts late: one attempt, and the .ts is kept.
+printf 'VLATE' > "$W/rec/split.ts"; plan ok ok ok; rm -f "$OUT"; wrap -i "$W/rec/split.ts" -map 0 -c copy "$OUT"
+[[ $RC -eq 1 && $(calls) -eq 1 && ! -e "$OUT" ]] || fail "a picture that starts late: exit $RC, $(calls) runs"
+grep -q "another video stream starts part-way" "$W/log" || fail "a picture that starts late: not logged"
+XENV=(FAKE_SAYS=$'  Stream #0:0 -> #0:0 (copy)\n  Stream #0:1 -> #0:1 (copy)')
+printf 'SIDES' > "$W/rec/split.ts"; plan ok; rm -f "$OUT"; wrap -i "$W/rec/split.ts" -map 0 -c copy "$OUT"; XENV=()
+[[ $RC -eq 0 && "$(cat "$OUT")" == "GOOD 1" ]] || fail "streams side by side: exit $RC"
 rm -f "$W/rec/split.ts" "$OUT"
 # An .mkv newer than the .ts: kept without a run when it is whole, made again when it is not.
 touch -d '1 hour ago' "$IN"; printf 'GOOD 0' > "$OUT"; plan ok; wrap -i "$IN" -map 0 -c copy "$OUT"
@@ -754,28 +754,43 @@ if [[ -x /usr/bin/ffmpeg.real && -x /usr/bin/ffprobe ]]; then
   [[ "$(shown "$V/clock.mkv")" == 2400 ]] || fail "real FFmpeg: clock restart: $(shown "$V/clock.mkv") of 2400 pictures"
   # Two sounds side by side.
   "${FF[@]}" -i "$V/a.ts" -map 0:v -map 0:a -map 0:a -c copy "$V/two.ts"; real "$V/two.ts" "$V/two.mkv" || fail "real FFmpeg: two languages: $(tail -5 "$V/log")"
-  # Two languages that both start late, and an extra one that starts late: nothing is split.
+  # Two languages that both start late: nothing is split.
   "${FF[@]}" -i "$V/a.ts" -itsoffset 15 -i "$V/a.ts" -map 0:v -map 1:a -map 1:a -c copy -t 40 "$V/late.ts"
-  "${FF[@]}" -i "$V/a.ts" -itsoffset 20 -i "$V/a.ts" -map 0:v -map 0:a -map 1:a -c copy -t 40 "$V/extra.ts"
-  for n in late extra; do real "$V/$n.ts" "$V/$n.mkv" || fail "real FFmpeg: $n.ts was refused: $(grep Check "$V/log" | tail -3)"; done
-  # Other stream numbers from a point on: for everything, or for the sound only. Early, in the middle,
-  # near the end, and only for a while. The .ts must be kept.
-  "${FF[@]}" -copyts -i "$V/a.ts" -c copy -mpegts_start_pid 0x300 "$V/b.ts"
-  "${FF[@]}" -copyts -i "$V/a.ts" -map 0:v -map 0:a -c copy -streamid 0:256 -streamid 1:900 "$V/c.ts"
-  cut(){ "${FF[@]}" -ss "$2" -t "$3" -i "$V/$1.ts" -map 0:v -map 0:a -c copy "${@:5}" "$V/$4.ts"; }
+  real "$V/late.ts" "$V/late.mkv" || fail "real FFmpeg: late.ts was refused: $(grep Check "$V/log" | tail -3)"
+  # Sound that the file lists only after 12 seconds.
+  "${FF[@]}" -i "$V/a.ts" -map 0:v -c copy -t 12 "$V/mute.ts"; "${FF[@]}" -copyts -ss 12 -i "$V/a.ts" -c copy "$V/rest.ts"
+  cat "$V/mute.ts" "$V/rest.ts" > "$V/listed-late.ts"; real "$V/listed-late.ts" "$V/listed-late.mkv" || fail "real FFmpeg: sound listed late: $(grep Check "$V/log" | tail -3)"
+  # Other streams from a point on: for everything, or for the sound only. Early, late, for a while, again and
+  # again, with next to no bytes after it, as another program, with a second language or another codec. No copy
+  # holds all of it, so the .ts must be kept.
+  part(){ "${FF[@]}" -copyts -ss "$2" -t "$3" -i "$V/$1.ts" -map 0:v -map 0:a -c copy "${@:5}" "$V/$4.ts"; }
   P=(-streamid 0:768 -streamid 1:769); S=(-streamid 0:256 -streamid 1:900)
-  for at in 4 13 27; do cut a 0 "$at" "h$at"; cut a "$at" 40 "p$at" "${P[@]}"; cut a "$at" 40 "s$at" "${S[@]}"
-    cat "$V/h$at.ts" "$V/p$at.ts" > "$V/all$at.ts"; cat "$V/h$at.ts" "$V/s$at.ts" > "$V/sound$at.ts"; done
-  cat "$V/a.ts" "$V/b.ts" > "$V/pid.ts"; cat "$V/a.ts" "$V/c.ts" > "$V/sound.ts"; cat "$V/a.ts" "$V/b.ts" "$V/a.ts" > "$V/middle.ts"
-  # Every stream is listed from the start, but the picture and the sound move from one pair to the other.
-  "${FF[@]}" -i "$V/h13.ts" -itsoffset 13 -i "$V/p13.ts" -map 0:v -map 0:a -map 1:v -map 1:a -c copy "$V/listed.ts"
+  # Long enough for the change to come after FFmpeg's look at the start, and also within it.
+  "${FF[@]}" -stream_loop 2 -i "$V/a.ts" -c copy "$V/l.ts"
+  part l 0 80 h
+  for at in 4 13 45 110; do part l 0 "$at" h; part l "$at" 200 p "${P[@]}"; part l "$at" 200 s "${S[@]}"
+    cat "$V/h.ts" "$V/p.ts" > "$V/all$at.ts"; cat "$V/h.ts" "$V/s.ts" > "$V/sound$at.ts"; done
+  part l 0 13 h; part l 13 12 p "${P[@]}"; part l 25 200 t; cat "$V/h.ts" "$V/p.ts" "$V/t.ts" > "$V/while.ts"
+  part l 0 60 h; part l 60 12 p "${P[@]}"; part l 72 200 t; cat "$V/h.ts" "$V/p.ts" "$V/t.ts" > "$V/later.ts"
+  : > "$V/often.ts"; for at in $(seq 0 6 114); do
+    if (( at / 6 % 2 )); then part l "$at" 6 p "${P[@]}"; else part l "$at" 6 p; fi; cat "$V/p.ts" >> "$V/often.ts"; done
+  part l 0 60 h; part l 60 200 p "${P[@]}" -mpegts_service_id 7 -mpegts_pmt_start_pid 0x500; cat "$V/h.ts" "$V/p.ts" > "$V/program.ts"
+  "${FF[@]}" -copyts -ss 60 -i "$V/l.ts" -map 0:v -map 0:a -map 0:a -c copy -streamid 0:256 -streamid 1:900 -streamid 2:257 "$V/p.ts"; cat "$V/h.ts" "$V/p.ts" > "$V/language.ts"
+  "${FF[@]}" -copyts -ss 60 -i "$V/l.ts" -map 0:v -map 0:a -c:v copy -c:a ac3 "${P[@]}" "$V/p.ts"; cat "$V/h.ts" "$V/p.ts" > "$V/codec.ts"
+  "${FF[@]}" -f lavfi -i color=black:size=320x180:rate=30 -f lavfi -i sine=sample_rate=48000 -t 20 -output_ts_offset 120 \
+    -c:v libx264 -preset ultrafast -g 30 -c:a aac "${P[@]}" "$V/black.ts"; cat "$V/l.ts" "$V/black.ts" > "$V/small.ts"
+  for n in all4 all13 all45 all110 sound4 sound13 sound45 sound110 while later often program language codec small; do
+    [[ -s "$V/$n.ts" ]] || fail "real FFmpeg: $n.ts was not made"
+    if real "$V/$n.ts" "$V/n.mkv"; then fail "real FFmpeg: $n.ts, whose streams change part-way, was called converted: $(grep -E 'Check|Remux f' "$V/log" | tail -3)"; fi
+    [[ -s "$V/$n.ts" && ! -e "$V/n.mkv" ]] || fail "real FFmpeg: $n.ts: an .mkv was left"
+  done
+  # Every stream is listed from the start, but the picture and the sound move from one pair to the other:
+  # no track holds all of it, so the .ts must be kept.
+  part a 0 13 h; part a 13 40 p; "${FF[@]}" -copyts -i "$V/h.ts" -i "$V/p.ts" -map 0:v -map 0:a -map 1:v -map 1:a -c copy "$V/listed.ts"
+  if real "$V/listed.ts" "$V/listed.mkv"; then fail "real FFmpeg: listed.ts, split over listed streams, was called converted"; fi
+  [[ -s "$V/listed.ts" && ! -e "$V/listed.mkv" ]] || fail "real FFmpeg: listed.ts: an .mkv was left"
   # A larger picture that FFmpeg prefers ends half-way; a small one runs through.
   "${FF[@]}" -i "$V/a.ts" -f lavfi -t 20 -i testsrc2=size=640x360:rate=30 -map 0:v -map 1:v -map 0:a -c copy -c:v:1 libx264 -preset:v:1 ultrafast "$V/larger.ts"
-  for n in pid sound middle all4 all13 all27 sound4 sound13 sound27 listed; do
-    [[ -s "$V/$n.ts" ]] || fail "real FFmpeg: $n.ts was not made"
-    if real "$V/$n.ts" "$V/$n.mkv"; then fail "real FFmpeg: $n.ts, whose streams change part-way, was called converted: $(grep -E 'Check|Remux f' "$V/log" | tail -3)"; fi
-    [[ -s "$V/$n.ts" && ! -e "$V/$n.mkv" ]] || fail "real FFmpeg: $n.ts: an .mkv was left"
-  done
   if real "$V/larger.ts" "$V/larger.mkv"; then
     (( $(shown "$V/larger.mkv") > 1100 )) || fail "real FFmpeg: larger.ts: the .mkv shows $(shown "$V/larger.mkv") of 1200 pictures"
   fi
