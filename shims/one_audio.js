@@ -1,12 +1,6 @@
 'use strict';
-// REMOVE WHEN FIXED: this file and the blocks marked the same way in entrypoint.sh, the Dockerfile and tests/.
-//
-// Some 24/7 channels send the same sound twice, and how many copies there are can change with every episode. This sends
-// the player one copy, always under the same PID. Sound tracks that differ in any way (language, codec, description)
-// are all kept, and so are tracks without a language. The picture, the sound and the times are not changed.
-//
-// It is loaded into Snappier Server's own process and works on live MPEG-TS only. entrypoint.sh checks it first
-// (ONE_AUDIO_SELFTEST=1) and starts the server without it when this server version does not fit.
+// REMOVE WHEN FIXED (see entrypoint.sh). Live MPEG-TS: of audio tracks with the same type and the same descriptors,
+// language included, only the first is sent, always under the same PID. Nothing else is changed.
 const PKT = 188, AUDIO = new Set([0x03, 0x04, 0x0f, 0x11, 0x81, 0x87]);
 const pidAt = (b, i) => ((b[i] & 0x1f) << 8) | b[i + 1];
 const setPid = (b, i, pid) => { b[i] = (b[i] & 0xe0) | (pid >> 8); b[i + 1] = pid & 255; };
@@ -72,7 +66,9 @@ if (process.pkg) {
       feed.passLive = function (o) {
         if (o && o.res && isLiveTs(o.response) && !o.response.headers.get('content-length')) {
           const write = o.res.write.bind(o.res), one = new OneAudio();
-          o.res.write = (b, ...rest) => write(b instanceof Uint8Array ? one.push(b) : b, ...rest);
+          let on = true;
+          const edit = (b) => { try { return one.push(b); } catch { on = false; return b; } };   // on any trouble: pass on as it is
+          o.res.write = (b, ...rest) => write(on && b instanceof Uint8Array ? edit(b) : b, ...rest);
         }
         return passLive.call(this, o);
       };
@@ -80,7 +76,6 @@ if (process.pkg) {
     }
   } catch { /* another server version */ }
   if (process.env.ONE_AUDIO_SELFTEST) process.exit(ready ? 0 : 1);
-  console.log(ready ? '[one-audio] on' : '[one-audio] not used with this server version');
   delete process.env.PKG_EXECPATH;
   process.argv.splice(1, 1, process.pkg.defaultEntrypoint);
   require(process.pkg.defaultEntrypoint);
