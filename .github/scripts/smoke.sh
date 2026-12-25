@@ -9,7 +9,13 @@
 #     accepts the token, and the container's own health check passes;
 #   - the server runs as PUID:PGID, and FFmpeg and Comskip start;
 #   - two live recordings made at the same time are written and can be decoded: one of a steady channel, one of
-#     a channel that goes silent for 20 seconds again and again. Each must stay in one file.
+#     a channel that goes silent for 20 seconds again and again. Each must stay in one file;
+#   - a recording that ends becomes an .mkv the way a user's does: Snappier Server calls this image's FFmpeg
+#     wrapper, the .mkv holds the whole recording and plays, and the server removes the .ts;
+#   - no Debian package in the image has an update waiting.
+# The recording that ends is of Big Buck Bunny, (c) 2008 Blender Foundation, www.bigbuckbunny.org, CC BY 3.0. It is
+# downloaded for the test only and is in neither the image nor the repository. If the site does not answer, a
+# test pattern takes its place, and the output says so.
 # It needs bash, curl and Docker on a Linux host. The test channels come from this same image's FFmpeg.
 #
 # To see the pause test fail, give the server a limit of 10 seconds:
@@ -50,9 +56,9 @@ page(){
   [[ "$code" == 200 ]] && grep -qi '<title>[^<]*Snappier Server' <<< "$body" && grep -qi 'type="password"' <<< "$body"
 }
 running(){ [[ "$(docker inspect -f '{{.State.Running}}' "$APP" 2>/dev/null)" == true ]]; }
-schedule(){  # channel name, port of the test channel
+schedule(){  # channel name, port of the test channel, how long to record
   local answer start end
-  start="$(date -u -d '+3 seconds' +%FT%TZ)"; end="$(date -u -d '+15 minutes' +%FT%TZ)"
+  start="$(date -u -d '+3 seconds' +%FT%TZ)"; end="$(date -u -d "+${3:-15 minutes}" +%FT%TZ)"
   answer="$(web -X POST -H "X-API-Token: $TOKEN" -H 'Content-Type: application/json' -d "{\"url\":\"http://$SRC:$2/live/u/p/1.ts\",\"channel_name\":\"$1\",\"programme_name\":\"Test\",\"start_time\":\"$start\",\"end_time\":\"$end\",\"logo\":\"\",\"description\":\"\"}" "http://$ADDRESS/ScheduleRecording")"
   [[ "$answer" == *'"success":true'* ]] || fail "$version: the API did not accept a recording: ${answer:-no answer}"
 }
@@ -78,6 +84,11 @@ one_file(){
 command -v curl >/dev/null || fail "curl is missing"
 docker network create "$NET" >/dev/null || fail "no Docker network"
 
+updates="$(docker run --rm --entrypoint /bin/bash "$IMAGE" -c 'apt-get -qq update >/dev/null 2>&1 && apt-get -s dist-upgrade' 2>&1)" \
+  || fail "the Debian package lists could not be read: $updates"
+grep '^Inst ' <<< "$updates" && fail "Debian packages in the image have updates waiting (listed above); build it again"
+echo "Debian packages: all up to date"
+
 # The test channels: 9000 is steady; 9001 sends 20 seconds of video at once, says nothing for 20 seconds with the
 # connection open, and goes on with the next 20 seconds of video. Every connection gets its own run of the
 # channel. FFmpeg closes its listening socket once a client is in, so the next FFmpeg can take the port while the
@@ -86,6 +97,14 @@ docker run -d --name "$SRC" --network "$NET" "${RUN_ARGS[@]}" --entrypoint /bin/
   cd /tmp || exit 1
   ffmpeg.real -nostdin -v error -f lavfi -i testsrc2=size=640x360:rate=30 -f lavfi -i sine=sample_rate=48000 -t 160 \
     -c:v libx264 -preset ultrafast -g 30 -c:a aac -f segment -segment_time 20 -segment_format mpegts lump%d.ts || exit 1
+  film=lump0.ts
+  if curl -fsSL -m 300 --retry 3 -o film.zip https://download.blender.org/peach/bigbuckbunny_movies/BigBuckBunny_320x180.mp4.zip \
+     && unzip -q -o film.zip && ffmpeg.real -nostdin -v error -y -ss 60 -t 120 -i BigBuckBunny_320x180.mp4 -map 0:v:0 -map 0:a:0 -c copy film.ts; then
+    film=film.ts; echo "the recording that ends: Big Buck Bunny" >&2
+  else
+    echo "the recording that ends: a TEST PATTERN, Big Buck Bunny could not be downloaded" >&2
+  fi
+  film(){ exec ffmpeg.real -nostdin -v error -re -stream_loop -1 -i "$film" -c copy -flush_packets 1 -f mpegts -listen 1 "http://0.0.0.0:$1/live/u/p/1.ts"; }
   steady(){ exec ffmpeg.real -nostdin -v error -re -stream_loop -1 -i lump0.ts -c copy -flush_packets 1 -f mpegts -listen 1 "http://0.0.0.0:$1/live/u/p/1.ts"; }
   lumps(){ while :; do for n in 0 1 2 3 4 5 6 7; do cat "lump$n.ts" 2>/dev/null || exit; echo "$(date +%T) port $1: silent for 20 seconds" >&2; sleep 20; done; done; }
   pauses(){ exec ffmpeg.real -v error -f mpegts -i pipe:0 -c copy -flush_packets 1 -f mpegts -listen 1 "http://0.0.0.0:$1/live/u/p/1.ts" < <(lumps "$1"); }
@@ -98,18 +117,19 @@ docker run -d --name "$SRC" --network "$NET" "${RUN_ARGS[@]}" --entrypoint /bin/
       echo "$(date +%T) port $2: a client connected"
     done
   }
-  channel steady 9000 & channel pauses 9001 & wait' >/dev/null || fail "the test channels did not start"
-limit=$(( SECONDS + 180 ))
-until docker exec "$SRC" bash -c 'grep -q ":2328 00000000:0000 0A" /proc/net/tcp && grep -q ":2329 00000000:0000 0A" /proc/net/tcp' 2>/dev/null; do
-  (( SECONDS < limit )) || fail "the test channels were not ready within 3 minutes"
+  channel steady 9000 & channel pauses 9001 & channel film 9002 & wait' >/dev/null || fail "the test channels did not start"
+limit=$(( SECONDS + 600 ))
+until docker exec "$SRC" bash -c 'grep -q ":2328 00000000:0000 0A" /proc/net/tcp && grep -q ":2329 00000000:0000 0A" /proc/net/tcp && grep -q ":232A 00000000:0000 0A" /proc/net/tcp' 2>/dev/null; do
+  (( SECONDS < limit )) || fail "the test channels were not ready within 10 minutes"
   sleep 1
 done
+docker logs "$SRC" 2>&1 | grep 'the recording that ends'
 
 for version in "${VERSIONS[@]}"; do
   echo "== $version"
   docker rm -fv "$APP" >/dev/null 2>&1
   docker run -d --name "$APP" --network "$NET" -p 127.0.0.1::8000 "${RUN_ARGS[@]}" "${SILENCE_ARGS[@]}" \
-    -e SNAPPIER_VERSION="$version" -e SNAPPIER_API_TOKEN="$TOKEN" -e PUID=1234 -e PGID=1234 "$IMAGE" >/dev/null \
+    -e SNAPPIER_VERSION="$version" -e SNAPPIER_API_TOKEN="$TOKEN" -e PUID=1234 -e PGID=1234 -e ENABLE_REMUX=true "$IMAGE" >/dev/null \
     || fail "$version: the container did not start"
   ADDRESS="$(docker port "$APP" 8000/tcp | head -1)"
   [[ "$ADDRESS" == 127.0.0.1:* ]] || fail "$version: port 8000 is not published"
@@ -136,6 +156,7 @@ for version in "${VERSIONS[@]}"; do
 
   schedule SmokeSteady 9000
   schedule SmokePause 9001
+  schedule SmokeFilm 9002 '50 seconds'
   # 20 seconds of video are 600 pictures, so 1500 in the second recording mean that it carried on after two pauses.
   limit=$(( SECONDS + 180 ))
   while :; do
@@ -149,6 +170,22 @@ for version in "${VERSIONS[@]}"; do
   steady="$(pictures SmokeSteady frames)"; pause="$(pictures SmokePause frames)"
   (( steady >= 850 && pause >= 1450 )) || fail "$version: the recordings do not play: $steady and $pause pictures can be decoded"
 
+  # The recording of the film has ended by now, or is about to: its .mkv must appear and its .ts must go.
+  limit=$(( SECONDS + 240 ))
+  until film="$(docker exec "$APP" bash -c 'cd /root/SnappierServer/Recordings && ls | grep "^SmokeFilm.*\.mkv$"')" && [[ -z "$(files SmokeFilm)" ]]; do
+    running || fail "$version: the container stopped while a recording was converted"
+    (( SECONDS < limit )) || fail "$version: a finished recording was not converted: $(docker exec "$APP" bash -c 'ls -l /root/SnappierServer/Recordings; tail -40 /root/SnappierServer/logs/ffmpeg_wrapper.log' 2>&1)"
+    sleep 3
+  done
+  docker exec "$APP" bash -c 'grep -q "Remux finished: .*SmokeFilm" /root/SnappierServer/logs/ffmpeg_wrapper.log' \
+    || fail "$version: the finished recording was not converted by the FFmpeg wrapper"
+  # Up to 47 seconds at 24 pictures a second, less what the start takes; 25 seconds are enough here, since the
+  # wrapper has compared the .mkv with the whole .ts. Every picture is decoded, and so is the sound.
+  converted="$(docker exec "$APP" bash -c 'cd /root/SnappierServer/Recordings && ffprobe -v error -select_streams v:0 -count_frames -show_entries stream=nb_read_frames -of csv=p=0 "$1" | tr -dc 0-9' _ "$film")"
+  (( 10#0$converted >= 600 )) || fail "$version: only ${converted:-0} pictures of the converted recording can be decoded"
+  docker exec "$APP" ffmpeg.real -nostdin -v error -xerror -i "/root/SnappierServer/Recordings/$film" -map 0:a:0 -f null - \
+    || fail "$version: the converted recording has no sound that plays"
+
   limit=$(( SECONDS + 150 ))
   until [[ "$(docker inspect -f '{{.State.Health.Status}}' "$APP")" == healthy ]]; do
     (( SECONDS < limit )) || fail "$version: the health check does not pass"
@@ -157,6 +194,6 @@ for version in "${VERSIONS[@]}"; do
   page || fail "$version: the sign-in page does not answer after the recordings (HTTP status: $code)"
   running || fail "$version: the container did not stay up"
   one_file
-  echo "   $server: page, API, health check and both recordings are fine (one file each; $steady pictures steady, $pause through 20-second pauses)"
+  echo "   $server: page, API, health check and both recordings are fine (one file each; $steady pictures steady, $pause through 20-second pauses); a finished one became an .mkv of $converted pictures"
 done
 echo "smoke test passed: ${VERSIONS[*]}"
