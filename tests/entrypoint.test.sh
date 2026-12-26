@@ -37,8 +37,6 @@ mkdir -p "$D" "$SRVDIR"
 cat > "$SRV" <<'EOF'
 #!/bin/bash
 R="${FAKE_DIR:?}"
-[[ -n "${ONE_AUDIO_SELFTEST:-}" ]] && exit "${FAKE_SELFTEST:-1}"
-echo "${PKG_EXECPATH:-}" > "$R/server.pkg"
 echo "${HLS_USE_HW:-} ${HLS_VIDEO_ENCODER:-} ${HLS_VAAPI_DEVICE:-}" > "$R/server.gpu"
 echo "$$" > "$R/server.pid"; pwd > "$R/server.cwd"
 printf '%s\n' "$@" > "$R/server.args"
@@ -88,7 +86,6 @@ run_ep(){
   rm -f "$W/server.pid" "$W/server.args" "$W/helper.done"
   ( env FAKE_DIR="$W" ENTRYPOINT_TEST_DATA_DIR="$D" ENTRYPOINT_TEST_CONFIG="$CFG" \
         ENTRYPOINT_TEST_SERVER="${SERVER:-$SRV}" ENTRYPOINT_TEST_COMSKIP="$W/comskip_resume.sh" \
-        ENTRYPOINT_TEST_LIVE_SHIM="$W/one_audio.js" \
         bash -c 'echo $$ > "$1/ep.pid"; shift; exec bash "$@"' _ "$W" "$EP" "$@" 2>&1 1>&3 3>&- \
       | cat > "$W/err"; exit "${PIPESTATUS[0]}" ) 3>&1 | cat > "$W/out"
   RC=${PIPESTATUS[0]}
@@ -225,15 +222,6 @@ SNAPPIER_GPU=intel SNAPPIER_GPU_NODE=/dev/dri/renderD129 run_ep; gpu_is "true h2
 SNAPPIER_GPU=amd SNAPPIER_GPU_NODE=/dev/dri/renderD128 run_ep; gpu_is "true h264_vaapi /dev/dri/renderD128" AMD
 SNAPPIER_GPU=nvidia run_ep; gpu_is "true h264_nvenc " NVIDIA
 SNAPPIER_GPU=intel HLS_USE_HW=false run_ep; gpu_is "false  " "Intel, switched off by hand"
-
-# REMOVE WHEN FIXED: used only when its own check passes, and passed first, before the server's arguments.
-echo '{}' > "$CFG"; : > "$W/one_audio.js"
-export FAKE_SELFTEST=1; run_ep
-[[ "$(head -n1 "$W/server.args")" == -p && -z "$(cat "$W/server.pkg")" ]] || fail "live shim: used although its check failed"
-export FAKE_SELFTEST=0; run_ep; unset FAKE_SELFTEST
-[[ "$(sed -n 1p "$W/server.args")" == "$W/one_audio.js" && "$(sed -n 2p "$W/server.args")" == -p ]] || fail "live shim: arguments $(paste -sd' ' "$W/server.args")"
-[[ "$(cat "$W/server.pkg")" == "$(readlink -f "$SRV")" ]] || fail "live shim: PKG_EXECPATH is '$(cat "$W/server.pkg")'"
-rm -f "$W/one_audio.js"
 
 # 8. Missing server program: exit 1, an error, every line in the block layout.
 SERVER="$SRVDIR/not-there" run_ep
