@@ -1,64 +1,32 @@
 #!/bin/bash
-# [mackid1993/snappier-server] Comskip wrapper: Snappier Server runs this as its
-# Comskip (comskip_path). It picks GPU decoding and the thread count, then runs
-# the real Comskip (comskip.real).
-
+# TEMPORARY. This file is removed once Snappier Server 2.0.8 is the stable release.
+#
+# Snappier Server 2.0.8 runs at most two Comskip scans at a time, oldest first and at low priority. This gives
+# older versions the same behavior. Credit for that design goes to the developer of Snappier Server. This is an
+# independent re-implementation, written from the published changelog; it contains none of Snappier Server's code.
+#
+# It goes by the version of the server that is running. On 2.0.8 and newer, and on a version it does not know,
+# Comskip is started directly and nothing here is used.
+#
+# Snappier Server calls this as its Comskip (COMSKIP_PATH); the program itself is comskip.real.
 set -u
+real="${COMSKIP_REAL:-/usr/local/bin/comskip.real}"
+dir="${COMSKIP_SLOTS:-/tmp/comskip-slots}"
 
-COMSKIP_REAL="${COMSKIP_REAL:-/usr/local/bin/comskip.real}"
-
-# GPU decoding, with upstream Comskip's own options (no patch):
-#   Intel:  --qsv   (Quick Sync)
-#   NVIDIA: --cuvid (NVDEC)
-#   AMD or no GPU: the CPU.
-# If a GPU run fails (exit code above 1; Comskip exits 1 when it finds no
-# commercials), the run is repeated on the CPU, so a GPU problem never costs the
-# .edl. A GPU option the server passes itself is kept as it is.
-GPU_LIB="${GPU_LIB:-/usr/local/lib/snappier/gpu.sh}"
-# shellcheck source=/dev/null
-[[ -r "$GPU_LIB" ]] && source "$GPU_LIB"
-
-GPU_ARGS=()
-case " $* " in
-  *" --qsv "*|*" --cuvid "*|*" --vdpau "*|*" --dxva2 "*|*" --hwassist "*) ;;
-  *)
-    case "$(type -t gpu_vendor >/dev/null && gpu_vendor || echo none)" in
-      intel)  GPU_ARGS=(--qsv --hwassist) ;;
-      nvidia) GPU_ARGS=(--cuvid --hwassist) ;;
-    esac ;;
-esac
-
-# Comskip's threads. Comskip otherwise uses as many as it likes; a few are
-# enough to scan a recording quickly without taking over the host.
-# COMSKIP_THREADS in .env sets the number (default 4); 0 leaves it to Comskip.
-# A --threads the server passes itself is kept.
-COMSKIP_THREADS="${COMSKIP_THREADS:-4}"
-THREAD_ARGS=()
-case " $* " in
-  *" --threads="*) ;;
-  *) if [[ "$COMSKIP_THREADS" =~ ^[0-9]+$ && "$COMSKIP_THREADS" -gt 0 ]]; then
-       THREAD_ARGS=("--threads=$COMSKIP_THREADS")
-     fi ;;
-esac
-
-# No GPU: Comskip replaces this wrapper (exec), so a stop signal reaches it directly.
-if [[ ${#GPU_ARGS[@]} -eq 0 ]]; then
-  exec "$COMSKIP_REAL" "${THREAD_ARGS[@]}" "$@"
+# SNAPPIER_SERVER_VERSION is set by snappier-select.sh to the build it installed.
+version="${SNAPPIER_SERVER_VERSION:-}"
+release="${version%%-*}"
+if [[ ! "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[0-9]+)?$ || "$release" == 2.0.8 ||
+      "$(printf '%s\n' 2.0.8 "$release" | sort -V | head -1)" == 2.0.8 ]]; then
+  exec "$real" "$@"
 fi
 
-# GPU: Comskip runs as a child so a failed run can be repeated on the CPU; a stop
-# signal sent to this wrapper is passed on to it, so it never keeps running alone.
-CHILD=""
-stop_child(){ [[ -n "$CHILD" ]] && kill -TERM "$CHILD" 2>/dev/null; [[ -n "$CHILD" ]] && wait "$CHILD" 2>/dev/null; exit 143; }
-trap stop_child TERM INT HUP
-run_comskip(){ "$COMSKIP_REAL" "$@" & CHILD=$!; wait "$CHILD"; local r=$?; CHILD=""; return $r; }
-
-echo "[comskip-wrapper] decoding on the GPU (${GPU_ARGS[*]})"
-run_comskip "${GPU_ARGS[@]}" "${THREAD_ARGS[@]}" "$@"
-rc=$?
-if [[ $rc -gt 1 ]]; then
-  echo "[comskip-wrapper] GPU run failed (exit $rc), repeating on the CPU"
-  run_comskip "${THREAD_ARGS[@]}" "$@"
-  rc=$?
+# One caller at a time stands at the front and takes whichever of the two places is free first. Both locks are
+# held by open files, so they are given back when a scan ends, however it ends.
+if mkdir -p "$dir" && exec 8> "$dir/line" && flock 8; then
+  until { exec 9> "$dir/1" && flock -n 9; } || { exec 9> "$dir/2" && flock -n 9; }; do sleep 2; done
+  exec 8>&-
 fi
-exit $rc
+
+# exec: a stop from the server reaches Comskip itself, and its exit code goes straight back.
+exec nice -n 10 ionice -t -c 3 "$real" "$@"

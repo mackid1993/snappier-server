@@ -117,7 +117,7 @@ RUN ln -s /opt/ffmpeg/bin/ffmpeg /usr/bin/ffmpeg \
  && /usr/bin/ffprobe -hide_banner -version > /dev/null \
  && /usr/bin/ffmpeg -hide_banner -version
 
-# Which GPU the container was given: read by entrypoint.sh and the Comskip wrapper.
+# Which GPU the container was given: read by entrypoint.sh.
 COPY scripts/gpu.sh /usr/local/lib/snappier/gpu.sh
 
 # Comskip, behind its wrapper.
@@ -161,14 +161,11 @@ RUN chmod +x /usr/local/bin/entrypoint.sh /usr/local/bin/snappier-select.sh
 # Build-time tests: the build fails if the Comskip wrapper, the helper or the entrypoint misbehaves.
 COPY tests/ /tmp/tests/
 RUN bash /tmp/tests/comskip-wrapper.test.sh /usr/local/bin/comskip \
- && bash /tmp/tests/comskip-gpu.test.sh /usr/local/bin/comskip \
  && bash /tmp/tests/comskip-resume.test.sh /opt/scripts/comskip_resume.sh \
  && bash /tmp/tests/entrypoint.test.sh /usr/local/bin/entrypoint.sh \
  && rm -rf /tmp/tests
 
 # COMSKIP_PATH and COMSKIP_INI point Snappier at this image's Comskip.
-# COMSKIP_THREADS is the number of threads each Comskip run uses (0 leaves it
-# to Comskip); set it in .env to change it.
 # SSL_CERT_FILE names Debian's certificate bundle, so FFmpeg's built-in OpenSSL finds
 # it even if a build looks for certificates in a folder this image does not have.
 ENV PUID=1000 \
@@ -177,7 +174,6 @@ ENV PUID=1000 \
     SNAPPIER_VERSION=stable \
     COMSKIP_PATH=/usr/local/bin/comskip \
     COMSKIP_INI=/usr/local/etc/comskip.ini \
-    COMSKIP_THREADS=4 \
     SSL_CERT_FILE=/etc/ssl/certs/ca-certificates.crt
 
 WORKDIR /opt

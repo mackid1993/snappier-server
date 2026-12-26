@@ -54,9 +54,7 @@ TV guide. This image runs it in Docker on `amd64` and `arm64`.
   built from upstream source against it.
 - **GPU support for Intel, AMD and NVIDIA.** Pass a GPU in and Snappier Server's own hardware encoding is switched on:
   VA-API on Intel and AMD, NVENC on NVIDIA. If the GPU cannot do an encode, Snappier Server repeats it on the CPU.
-  Comskip decodes with Quick Sync on Intel and NVDEC on NVIDIA; a GPU scan that fails is run again on the CPU. On AMD,
   Comskip runs on the CPU. Recording, remuxing and catch-up copy the stream and never touch the GPU.
-- **Comskip thread count** set with `COMSKIP_THREADS` (default 4).
 - **Interrupted commercial scans are finished.** A scan cut short by a container stop is run again after the next
   start. Snappier Server 2.0.8-5 and newer do this themselves; for older versions this image does it.
 - **Not root.** The server runs as `PUID`:`PGID` (default `1000`:`1000`). At every start, ownership in the data folder
@@ -371,8 +369,7 @@ TZ=UTC
 
 # ----- GPU_DEVICE (Intel or AMD graphics) ------------------------------------------------------------
 # Gives the container the host's Intel or AMD GPU.
-#   /dev/dri  Intel: Quick Sync for video encodes and for Comskip.
-#             AMD: VA-API for video encodes; Comskip runs on the CPU.
+#   /dev/dri  Intel and AMD: VA-API for video encodes.
 #   empty     no GPU, or an NVIDIA GPU (that one uses DOCKER_RUNTIME below).
 # Empty passes /dev/null, which exists on every system and does nothing.
 # Default: empty (/dev/null)
@@ -381,7 +378,7 @@ GPU_DEVICE=
 
 # ----- DOCKER_RUNTIME (NVIDIA graphics) --------------------------------------------------------------
 # Gives the container the host's NVIDIA GPU.
-#   nvidia  NVENC for video encodes and NVDEC for Comskip. The host needs the NVIDIA driver and the
+#   nvidia  NVENC for video encodes. The host needs the NVIDIA driver and the
 #           NVIDIA Container Toolkit (on Unraid, the Nvidia Driver plugin).
 #   empty   Docker's normal runtime, runc. Use it for Intel, AMD or no GPU.
 # Default: empty (runc)
@@ -399,7 +396,7 @@ NVIDIA_VISIBLE_DEVICES=
 
 # ----- NVIDIA_DRIVER_CAPABILITIES (NVIDIA graphics) --------------------------------------------------
 # Which parts of the NVIDIA driver are passed into the container. video is what NVENC (video encodes)
-# and NVDEC (Comskip) need. Leave it empty unless you know you need something else.
+# needs. Leave it empty unless you know you need something else.
 # Default: empty (compute,video,utility)
 NVIDIA_DRIVER_CAPABILITIES=
 
@@ -432,12 +429,6 @@ SNAPPIER_API_TOKEN=
 
 # Comskip finds the commercials in recordings. The defaults suit most machines.
 # To change a value, delete the # at the start of its last line and edit the number or path.
-
-
-# ----- COMSKIP_THREADS -------------------------------------------------------------------------------
-# Threads each Comskip scan uses. 0 lets Comskip choose.
-# Default: 4
-#COMSKIP_THREADS=4
 
 
 # ----- SNAPPIER_COMSKIP_AT_ONCE ----------------------------------------------------------------------
@@ -1008,8 +999,7 @@ TZ=UTC
 
 # ----- GPU_DEVICE (Intel or AMD graphics) ------------------------------------------------------------
 # Gives the container the host's Intel or AMD GPU.
-#   /dev/dri  Intel: Quick Sync for video encodes and for Comskip.
-#             AMD: VA-API for video encodes; Comskip runs on the CPU.
+#   /dev/dri  Intel and AMD: VA-API for video encodes.
 #   empty     no GPU, or an NVIDIA GPU (that one uses DOCKER_RUNTIME below).
 # Empty passes /dev/null, which exists on every system and does nothing.
 # Default: empty (/dev/null)
@@ -1018,7 +1008,7 @@ GPU_DEVICE=
 
 # ----- DOCKER_RUNTIME (NVIDIA graphics) --------------------------------------------------------------
 # Gives the container the host's NVIDIA GPU.
-#   nvidia  NVENC for video encodes and NVDEC for Comskip. The host needs the NVIDIA driver and the
+#   nvidia  NVENC for video encodes. The host needs the NVIDIA driver and the
 #           NVIDIA Container Toolkit (on Unraid, the Nvidia Driver plugin).
 #   empty   Docker's normal runtime, runc. Use it for Intel, AMD or no GPU.
 # Default: empty (runc)
@@ -1036,7 +1026,7 @@ NVIDIA_VISIBLE_DEVICES=
 
 # ----- NVIDIA_DRIVER_CAPABILITIES (NVIDIA graphics) --------------------------------------------------
 # Which parts of the NVIDIA driver are passed into the container. video is what NVENC (video encodes)
-# and NVDEC (Comskip) need. Leave it empty unless you know you need something else.
+# needs. Leave it empty unless you know you need something else.
 # Default: empty (compute,video,utility)
 NVIDIA_DRIVER_CAPABILITIES=
 
@@ -1069,12 +1059,6 @@ SNAPPIER_API_TOKEN=
 
 # Comskip finds the commercials in recordings. The defaults suit most machines.
 # To change a value, delete the # at the start of its last line and edit the number or path.
-
-
-# ----- COMSKIP_THREADS -------------------------------------------------------------------------------
-# Threads each Comskip scan uses. 0 lets Comskip choose.
-# Default: 4
-#COMSKIP_THREADS=4
 
 
 # ----- SNAPPIER_COMSKIP_AT_ONCE ----------------------------------------------------------------------
@@ -1250,16 +1234,15 @@ token of your choice; it is then written into `config.json` at every start.
 
 ## GPU acceleration
 
-| GPU | Set in `.env` | Comskip decoding | Video encodes |
-|---|---|---|---|
-| Intel (Broadwell and newer) | `GPU_DEVICE=/dev/dri` | Quick Sync | VA-API |
-| AMD | `GPU_DEVICE=/dev/dri` | CPU | VA-API |
-| NVIDIA | `DOCKER_RUNTIME=nvidia` and `NVIDIA_VISIBLE_DEVICES=all` | NVDEC | NVENC |
-| None | nothing | CPU | CPU |
+| GPU | Set in `.env` | Video encodes |
+|---|---|---|
+| Intel (Broadwell and newer) | `GPU_DEVICE=/dev/dri` | VA-API |
+| AMD | `GPU_DEVICE=/dev/dri` | VA-API |
+| NVIDIA | `DOCKER_RUNTIME=nvidia` and `NVIDIA_VISIBLE_DEVICES=all` | NVENC |
+| None | nothing | CPU |
 
 - Video encodes are Snappier Server's own. If the GPU fails, it repeats the encode on the CPU.
-- A Comskip scan that fails on the GPU is run again on the CPU. Comskip's analysis itself always runs on the CPU; only
-  decoding moves to the GPU.
+- Comskip runs on the CPU.
 - Recording, remuxing and catch-up copy the stream without re-encoding, so they never use the GPU and barely use the
   CPU.
 - NVIDIA needs the NVIDIA driver and the
@@ -1285,7 +1268,6 @@ writes a `.edl` file next to it that marks the commercial breaks. Players use it
 
 | Variable | Default | What it does |
 |---|---|---|
-| `COMSKIP_THREADS` | `4` | Threads per scan. Raise it on a large CPU, lower it on a small one. `0` lets Comskip choose. |
 | `SNAPPIER_COMSKIP_AT_ONCE` | `2` | How many scans run at the same time. Read by Snappier Server itself. |
 | `COMSKIP_INI` | the image's own file | Path **inside the container** to a tuning file of your own. Put the file in the data folder and set, for example, `COMSKIP_INI=/root/SnappierServer/comskip.ini`. |
 
@@ -1417,8 +1399,7 @@ IPTV providers.
 <details>
 <summary>Commercial detection uses a lot of CPU</summary>
 
-Lower `COMSKIP_THREADS` or `SNAPPIER_COMSKIP_AT_ONCE`. On Intel or NVIDIA, passing in the GPU moves Comskip's decoding
-off the CPU. If you do not skip commercials, switch **Enable Commercial Skipping** off in the dashboard's Settings.
+Lower `SNAPPIER_COMSKIP_AT_ONCE`. If you do not skip commercials, switch **Enable Commercial Skipping** off in the dashboard's Settings.
 
 </details>
 
@@ -1508,10 +1489,10 @@ Defaults apply when a line is empty or missing. Every variable in `.env` reaches
 
 | Variable | Default | What it does |
 |---|---|---|
-| `GPU_DEVICE` | empty (`/dev/null`, no GPU) | Set `/dev/dri` for an Intel or AMD GPU. Intel: VA-API for video encodes, Quick Sync for Comskip. AMD: VA-API for video encodes, Comskip on the CPU. |
-| `DOCKER_RUNTIME` | empty (`runc`) | Set `nvidia` for an NVIDIA GPU (NVENC encodes, NVDEC for Comskip). Needs the NVIDIA driver and the NVIDIA Container Toolkit on the host. |
+| `GPU_DEVICE` | empty (`/dev/null`, no GPU) | Set `/dev/dri` for an Intel or AMD GPU (VA-API for video encodes). |
+| `DOCKER_RUNTIME` | empty (`runc`) | Set `nvidia` for an NVIDIA GPU (NVENC encodes). Needs the NVIDIA driver and the NVIDIA Container Toolkit on the host. |
 | `NVIDIA_VISIBLE_DEVICES` | empty (`void`, no GPU) | Which NVIDIA GPU the container gets: `all`, or one GPU's UUID from `nvidia-smi -L`. Set it together with `DOCKER_RUNTIME=nvidia`. |
-| `NVIDIA_DRIVER_CAPABILITIES` | empty (`compute,video,utility`) | Driver parts passed in; `video` is what NVENC and NVDEC need. Leave it empty. |
+| `NVIDIA_DRIVER_CAPABILITIES` | empty (`compute,video,utility`) | Driver parts passed in; `video` is what NVENC needs. Leave it empty. |
 | `MEM_LIMIT` | empty (no limit) | Optional memory limit, such as `8g`. A container that reaches it is stopped, recordings in progress included, so make it generous. |
 
 **Server login**
@@ -1524,7 +1505,6 @@ Defaults apply when a line is empty or missing. Every variable in `.env` reaches
 
 | Variable | Default | What it does |
 |---|---|---|
-| `COMSKIP_THREADS` | `4` | Threads per Comskip scan. `0` lets Comskip choose. |
 | `SNAPPIER_COMSKIP_AT_ONCE` | `2` | How many scans run at the same time. Read by Snappier Server itself. |
 | `COMSKIP_INI` | the image's own file | Path inside the container to your own tuning file, for example `/root/SnappierServer/comskip.ini` for a file in the data folder. |
 

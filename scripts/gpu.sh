@@ -1,10 +1,6 @@
-# [mackid1993/snappier-server] Which GPU the container was given, for entrypoint.sh and the
-# Comskip wrapper (sourced by both). The split they apply:
-#   Intel:  video encodes on VA-API; Comskip decodes with Quick Sync
-#   AMD:    video encodes on VA-API; Comskip on the CPU
-#   NVIDIA: NVENC for video encodes, NVDEC for Comskip
-# SNAPPIER_GPU=intel|amd|nvidia|none overrides the detection (and is how the
-# build tests exercise each vendor).
+# [mackid1993/snappier-server] Which GPU the container was given, for entrypoint.sh, which
+# sources it. Video encodes run on VA-API with Intel and AMD, and on NVENC with NVIDIA.
+# SNAPPIER_GPU=intel|amd|nvidia|none overrides the detection.
 
 gpu_vendor() {
   local node vendor
@@ -25,7 +21,7 @@ gpu_vendor() {
   echo none
 }
 
-# The render node VA-API and Quick Sync use: the first one belonging to the
+# The render node VA-API uses: the first one belonging to the
 # detected Intel or AMD GPU, so a host that also passes in another GPU's node
 # (an NVIDIA card's, say) does not get the wrong one.
 gpu_node() {

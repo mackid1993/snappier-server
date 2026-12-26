@@ -66,7 +66,7 @@ if [ "$(id -u)" = 0 ] && [ -z "${SNAPPIER_DROPPED:-}" ]; then
   item "Running as:" "snappier, $PUID:$PGID (PUID:PGID)"
   item "Groups:" "$(id -Gn snappier | tr ' ' ',')"
   gpus="$(ls -1 /dev/dri/renderD* /dev/nvidia[0-9]* 2>/dev/null | tr '\n' ' ')"
-  item "GPU devices:" "${gpus:-none passed in (encodes and Comskip run on the CPU)}"
+  item "GPU devices:" "${gpus:-none passed in (encodes run on the CPU)}"
   # Time zone, which only root can set.
   TZ="${TZ:-UTC}"
   if [ -f "/usr/share/zoneinfo/$TZ" ]; then ln -sf "/usr/share/zoneinfo/$TZ" /etc/localtime; echo "$TZ" > /etc/timezone; fi
